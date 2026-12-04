@@ -412,6 +412,22 @@ def run(log=print):
     rows.append(dict(check="Downlink switched off reproduces v1.5.1 (OP-LB-NBIOT); unconfirmed LR-FHSS unchanged by the downlink",
                      simulated=(off, lr), reference=(0.9856666666666667, 0.29733333333333334), tolerance="exact",
                      passed=off == 0.9856666666666667 and lr == 0.29733333333333334, source="v1.5.1 frozen results"))
+    # v1.10: LoRaWAN confirmed retransmissions and the event-level random-access reference
+    c1 = _rc2("CTRL-LRFHSS", "utility_wells", g_over=dict(lora_nbtrans=1), cache_dir="out/cache")["pdr_confirmed_deadline"]
+    c3 = _rc2("CTRL-LRFHSS", "utility_wells", g_over=dict(lora_nbtrans=3), cache_dir="out/cache")["pdr_confirmed_deadline"]
+    rows.append(dict(check="LoRaWAN NbTrans=1 reproduces v1.9.1 confirmed delivery (CTRL-LRFHSS); three transmissions do not lower it",
+                     simulated=(c1, c3), reference=(0.983, ">= 0.983"), tolerance="exact",
+                     passed=c1 == 0.983 and c3 >= c1, source="v1.9.1 frozen results; TS001-1.0.4 4.3.1.1"))
+    from . import racdes as RDv
+    r1 = RDv.lte_tr37868(30000, 1, seed=1)
+    r2 = RDv.lte_tr37868(30000, 2, seed=1)
+    ok_tr = abs(r1["collision"] - 0.0022) < 0.0005 and r1["success"] == 1.0 and abs(r2["success"] - 0.295) < 0.03 \
+        and abs(r2["collision"] - 0.4776) < 0.03 and abs(r2["ntx_mean"] - 3.49) < 0.15
+    rows.append(dict(check="Event-level random-access reference reproduces TR 37.868 Table 6.4.1.1.1 (30 000 devices, both traffic models)",
+                     simulated=(round(r1["collision"], 4), r1["success"], round(r2["collision"], 3), round(r2["success"], 3),
+                                round(r2["ntx_mean"], 2)),
+                     reference=(0.0022, 1.0, 0.4776, 0.295, 3.49), tolerance="0.0005; 0.03; 0.15", passed=ok_tr,
+                     source="3GPP TR 37.868 V11.0.0"))
     for r in rows:
         log(("PASS " if r["passed"] else "FAIL ") + r["check"] + f"  sim={r['simulated']} ref={r['reference']}")
     return rows

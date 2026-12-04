@@ -213,6 +213,7 @@ GLOBAL = dict(
     ack_policy="fastest",       # v1.7 LoRaWAN: 'fastest' (RX1 only if not slower than RX2) | 'rx1_first' (RX1 then RX2)
     ce_attempts=3,              # preamble attempts per coverage level before moving up (maxNumPreambleAttemptCE, n3)
     dl_eirp_offset_db=0.0,      # sensitivity: offset on every satellite downlink EIRP density
+    lora_nbtrans=1,             # LoRaWAN confirmed uplink: transmissions per frame until acknowledged (TS001-1.0.4 default 1; 1.0.2 practice up to 8)
     dl_sf_margin_db=3.0,        # LoRaWAN downlink SF: lowest SF with this margin at the elevation mask, median LOS
 )
 

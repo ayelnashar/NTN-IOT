@@ -51,7 +51,7 @@ The downlink is modelled for every stack (`ntnsim/downlink.py`, `ntnsim/txn.py`)
 
 ```
 pip install -r requirements.txt
-python3 -c "from ntnsim import validate; validate.run()"     # 65 checks
+python3 -c "from ntnsim import validate; validate.run()"     # 67 checks
 python3 scripts/run_batch.py                                 # full recomputation
 ```
 

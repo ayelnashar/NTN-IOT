@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.10.0: LoRaWAN confirmed retransmissions and an independent random-access reference
+
+**Confirmed retransmissions** (`ntnsim/retx.py`, global `lora_nbtrans`). A confirmed uplink without acknowledgment is sent again, up to NbTrans transmissions, after ACK_TIMEOUT = U(1, 3) s and the duty-cycle off-time, inside the contact and before the deadline. Each repeat re-reads the geometry; every transmission is offered load and every received copy is acknowledged, with the load multipliers solved by fixed-point iteration. `lora_nbtrans=1` (TS001-1.0.4 default) reproduces v1.9.1 exactly.
+
+| Confirmed service capacity, utility wells, first visibility, seeds 20261122-24 | devices/km² | NB-IoT / LR-FHSS |
+|---|---|---|
+| CTRL-NBIOT | 19.51 | |
+| CTRL-LRFHSS, NbTrans 1 | 2.53 | 7.72 [6.90, 8.64] |
+| CTRL-LRFHSS, NbTrans 3 | 4.71 | 4.14 [3.67, 4.68] |
+| CTRL-LRFHSS, NbTrans 8 | 4.07 | 4.79 [4.45, 5.15] |
+
+**Event-level random-access reference** (`ntnsim/racdes.py`). Follows every device, preamble and response; shares no formula with the fixed point of `txn.solve_group`.
+* LTE mode reproduces 3GPP TR 37.868 V11.0.0 Table 6.4.1.1.1 (30 000 devices, beta arrivals: access success 0.310 against 0.295, collision 0.465 against 0.478).
+* NB-IoT mode replays the groups solved at the CTRL-NBIOT capacity: with barring, access success within 1.5 points and carried downlink load within 0.02 of the fixed point; without barring the fixed point is optimistic by up to 4.8 points in an overloaded group.
+
+**LR-FHSS packet receiver** against the header and fragment collision analysis of Lin and Alouini / Ullah et al.: within 0.012 up to 60 packets/s per 137 kHz channel.
+
+Results: `frozen/external_validation_v1_10.json`; scripts in `scripts/`. Validation suite: 67 checks.
+
 ## v1.9.1 (paper version): access barring tested on the matched NB-IoT control
 
 The two downlink policies without access barring (uniform admission and RAR priority) and the uplink-only model, previously run only for the operator stacks, now also run for CTRL-NBIOT (three replications, seeds 20261122 to 20261124). `control_no_barring_ratios` gives seed-paired ratios to CTRL-LRFHSS on the same seeds, so the claim that the NB-IoT uplink advantage depends on barring rests on the matched pair rather than on the 23 dBm operator stack.

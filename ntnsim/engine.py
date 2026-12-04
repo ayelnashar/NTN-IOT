@@ -54,12 +54,13 @@ from . import interference as I
 from . import nbiot as NB
 from . import downlink as DL
 from . import txn as TX
+from . import retx as RT
 from .antenna import airy_rel_db
 from .antenna import SatAntenna
 from .rng import Rng
 from . import presets as PR
 
-MODEL_VERSION = "1.9.1"
+MODEL_VERSION = "1.10.0"
 _TL_CACHE = {}
 _PROF_CACHE = {}
 
@@ -926,6 +927,11 @@ def run_case(stack, scen, stack_over=None, scen_over=None, g_over=None, cache_di
         if case.dl_on:
             C_ = TX.run_lora_confirmed(case, info, lat, energies, rng_dl)
             lat_conf, e_conf, lat_cmode, ack_x = C_["lat_conf"], C_["e_conf"], C_["lat_cmode"], C_["extra"]
+            nbt = int(g.get("lora_nbtrans", 1))
+            if nbt > 1:                                      # v1.10: confirmed uplinks with retransmission
+                R_ = RT.run_lora_confirmed_retx(case, samples, nbt)
+                lat_conf, e_conf, lat_cmode = R_["lat_conf"], R_["e_conf"], R_["lat_cmode"]
+                ack_x.update(R_["extra"])
             dl_snrs.extend(C_["dl_snrs"])
         extra = dict(toa_s=case.toa, device_duty_cycle=case.toa * copies / sc["interval_s"],
                      duty_cycle_compliant=(case.toa * copies / sc["interval_s"] <= dcl) if dcl else None,
