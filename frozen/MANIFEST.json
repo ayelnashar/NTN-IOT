@@ -1,0 +1,813 @@
+{
+ "paper": "Operator-Led 3GPP IoT-NTN Versus IoT-Only LoRaWAN Direct-to-Satellite Networks: A LEO Simulation Study (v18)",
+ "files": {
+  "frozen/results_v2.json": "Source of every number in Section V. Monte Carlo results of release 1.9.1 (frozen/results.json, model_version 1.9.0 or 1.9.1 per entry) with every entry covered by the chronological simulators replaced; replaced entries carry source='chronological v2.0'.",
+  "frozen/results.json": "Monte Carlo results of release 1.9.1 (commit bf7285f): link budgets, coverage, time coverage, interference, latency distributions, small-satellite and ISM stacks, sensitivities of the Monte Carlo model, contention capacities of the MSS and IoT-only stacks.",
+  "frozen/chrono_v2.json": "Summary of the chronological runs (release 2.0.0): capacities, seed-paired ratios, equivalence tests, operating points, barring sensitivities, scenario-load results, validation. Built by scripts/chrono_summary.py from frozen/chrono_runs/.",
+  "frozen/chrono_runs/": "Every chronological run, one JSON line per (stack, scenario, density, seed, policy, overrides), written by scripts/cellsim_curve.py, scripts/lorasim_curve.py and scripts/chrono_scenario_load.py.",
+  "frozen/external_validation_v1_10.json": "Superseded by the chronological checks; kept for the record."
+ },
+ "generating_commit": "5bda0be3dcd3704a6c4c65c0e8161dbc37855c68",
+ "runs": {
+  "agri_lr.jsonl": {
+   "rows": 36,
+   "stacks": [
+    "CTRL-LRFHSS"
+   ],
+   "scenarios": [
+    "agri_water"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124
+   ],
+   "barring": [
+    "None"
+   ],
+   "overrides": [
+    "{}"
+   ],
+   "loads_km2": [
+    10.0,
+    13.0,
+    16.0,
+    19.0,
+    22.0,
+    25.0,
+    28.0,
+    31.0,
+    34.0,
+    37.0,
+    40.0,
+    43.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "agri_nb.jsonl": {
+   "rows": 72,
+   "stacks": [
+    "CTRL-NBIOT"
+   ],
+   "scenarios": [
+    "agri_water"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124
+   ],
+   "barring": [
+    "ac",
+    "none"
+   ],
+   "overrides": [
+    "{}"
+   ],
+   "loads_km2": [
+    10.0,
+    13.0,
+    16.0,
+    19.0,
+    22.0,
+    25.0,
+    28.0,
+    31.0,
+    34.0,
+    37.0,
+    40.0,
+    43.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "dis_sens.jsonl": {
+   "rows": 15,
+   "stacks": [
+    "OP-LB-NBIOT"
+   ],
+   "scenarios": [
+    "disaster_urban"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124
+   ],
+   "barring": [
+    "ac",
+    "none"
+   ],
+   "overrides": [
+    "{\"g_over\": {\"dl_eirp_offset_db\": 6.0}}",
+    "{\"g_over\": {\"dl_floor_db\": -20.0}}",
+    "{\"g_over\": {\"nbiot_calibration\": \"link_level\"}}",
+    "{\"stack_over\": {\"carriers_per_beam\": 4}}"
+   ],
+   "loads_km2": [
+    20.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "log_lr.jsonl": {
+   "rows": 45,
+   "stacks": [
+    "CTRL-LRFHSS"
+   ],
+   "scenarios": [
+    "logistics"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124
+   ],
+   "barring": [
+    "None"
+   ],
+   "overrides": [
+    "{}"
+   ],
+   "loads_km2": [
+    1.0,
+    1.5,
+    2.0,
+    2.5,
+    3.0,
+    3.5,
+    4.0,
+    4.5,
+    5.0,
+    5.5,
+    6.0,
+    6.5,
+    7.0,
+    7.5,
+    8.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "log_nb.jsonl": {
+   "rows": 90,
+   "stacks": [
+    "CTRL-NBIOT"
+   ],
+   "scenarios": [
+    "logistics"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124
+   ],
+   "barring": [
+    "ac",
+    "none"
+   ],
+   "overrides": [
+    "{}"
+   ],
+   "loads_km2": [
+    1.0,
+    1.5,
+    2.0,
+    2.5,
+    3.0,
+    3.5,
+    4.0,
+    4.5,
+    5.0,
+    5.5,
+    6.0,
+    6.5,
+    7.0,
+    7.5,
+    8.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "lr_conf_a.jsonl": {
+   "rows": 75,
+   "stacks": [
+    "CTRL-LRFHSS"
+   ],
+   "scenarios": [
+    "utility_wells"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124,
+    20261125,
+    20261126
+   ],
+   "barring": [
+    "None"
+   ],
+   "overrides": [
+    "{\"confirmed\": true, \"nbtrans\": 1}"
+   ],
+   "loads_km2": [
+    1.0,
+    1.5,
+    2.0,
+    2.5,
+    3.0,
+    3.5,
+    4.0,
+    4.5,
+    5.0,
+    5.5,
+    6.0,
+    6.5,
+    7.0,
+    7.5,
+    8.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "lr_conf_b.jsonl": {
+   "rows": 75,
+   "stacks": [
+    "CTRL-LRFHSS"
+   ],
+   "scenarios": [
+    "utility_wells"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124,
+    20261125,
+    20261126
+   ],
+   "barring": [
+    "None"
+   ],
+   "overrides": [
+    "{\"confirmed\": true, \"nbtrans\": 3}"
+   ],
+   "loads_km2": [
+    1.0,
+    1.5,
+    2.0,
+    2.5,
+    3.0,
+    3.5,
+    4.0,
+    4.5,
+    5.0,
+    5.5,
+    6.0,
+    6.5,
+    7.0,
+    7.5,
+    8.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "lr_conf_c.jsonl": {
+   "rows": 75,
+   "stacks": [
+    "CTRL-LRFHSS"
+   ],
+   "scenarios": [
+    "utility_wells"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124,
+    20261125,
+    20261126
+   ],
+   "barring": [
+    "None"
+   ],
+   "overrides": [
+    "{\"confirmed\": true, \"nbtrans\": 8}"
+   ],
+   "loads_km2": [
+    1.0,
+    1.5,
+    2.0,
+    2.5,
+    3.0,
+    3.5,
+    4.0,
+    4.5,
+    5.0,
+    5.5,
+    6.0,
+    6.5,
+    7.0,
+    7.5,
+    8.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "lr_curve_a.jsonl": {
+   "rows": 75,
+   "stacks": [
+    "CTRL-LRFHSS"
+   ],
+   "scenarios": [
+    "utility_wells"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124,
+    20261125,
+    20261126
+   ],
+   "barring": [
+    "None"
+   ],
+   "overrides": [
+    "{}"
+   ],
+   "loads_km2": [
+    4.0,
+    5.0,
+    6.0,
+    7.0,
+    8.0,
+    9.0,
+    10.0,
+    11.0,
+    12.0,
+    13.0,
+    14.0,
+    15.0,
+    16.0,
+    17.0,
+    18.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "lr_curve_b.jsonl": {
+   "rows": 75,
+   "stacks": [
+    "CTRL-LRFHSS"
+   ],
+   "scenarios": [
+    "utility_wells"
+   ],
+   "seeds": [
+    20261127,
+    20261128,
+    20261129,
+    20261130,
+    20261131
+   ],
+   "barring": [
+    "None"
+   ],
+   "overrides": [
+    "{}"
+   ],
+   "loads_km2": [
+    4.0,
+    5.0,
+    6.0,
+    7.0,
+    8.0,
+    9.0,
+    10.0,
+    11.0,
+    12.0,
+    13.0,
+    14.0,
+    15.0,
+    16.0,
+    17.0,
+    18.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "lr_dr9.jsonl": {
+   "rows": 27,
+   "stacks": [
+    "CTRL-LRFHSS"
+   ],
+   "scenarios": [
+    "utility_wells"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124
+   ],
+   "barring": [
+    "None"
+   ],
+   "overrides": [
+    "{\"stack_over\": {\"dr\": \"DR9\"}}"
+   ],
+   "loads_km2": [
+    4.0,
+    5.0,
+    6.0,
+    7.0,
+    8.0,
+    9.0,
+    10.0,
+    11.0,
+    12.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "lr_nocap.jsonl": {
+   "rows": 30,
+   "stacks": [
+    "CTRL-LRFHSS"
+   ],
+   "scenarios": [
+    "utility_wells"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124
+   ],
+   "barring": [
+    "None"
+   ],
+   "overrides": [
+    "{\"capture_db\": 1000000000.0}"
+   ],
+   "loads_km2": [
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0,
+    6.0,
+    7.0,
+    8.0,
+    9.0,
+    10.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "lr_pol30.jsonl": {
+   "rows": 45,
+   "stacks": [
+    "CTRL-LRFHSS"
+   ],
+   "scenarios": [
+    "utility_wells"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124
+   ],
+   "barring": [
+    "None"
+   ],
+   "overrides": [
+    "{\"stack_over\": {\"tx_policy\": \"elev_threshold\"}}"
+   ],
+   "loads_km2": [
+    4.0,
+    5.0,
+    6.0,
+    7.0,
+    8.0,
+    9.0,
+    10.0,
+    11.0,
+    12.0,
+    13.0,
+    14.0,
+    15.0,
+    16.0,
+    17.0,
+    18.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "lr_scen_retx.jsonl": {
+   "rows": 6,
+   "stacks": [
+    "CTRL-LRFHSS"
+   ],
+   "scenarios": [
+    "utility_wells"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124
+   ],
+   "barring": [
+    "None"
+   ],
+   "overrides": [
+    "{\"confirmed\": true, \"nbtrans\": 3}",
+    "{\"confirmed\": true, \"nbtrans\": 8}"
+   ],
+   "loads_km2": [
+    0.05
+   ],
+   "model_version": "2.0.0"
+  },
+  "nb_main.jsonl": {
+   "rows": 380,
+   "stacks": [
+    "CTRL-NBIOT"
+   ],
+   "scenarios": [
+    "utility_wells"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124,
+    20261125,
+    20261126,
+    20261127,
+    20261128,
+    20261129,
+    20261130,
+    20261131
+   ],
+   "barring": [
+    "ac",
+    "none"
+   ],
+   "overrides": [
+    "{}"
+   ],
+   "loads_km2": [
+    2.0,
+    3.0,
+    4.0,
+    5.0,
+    6.0,
+    7.0,
+    8.0,
+    9.0,
+    10.0,
+    11.0,
+    12.0,
+    13.0,
+    14.0,
+    15.0,
+    16.0,
+    17.0,
+    18.0,
+    19.0,
+    20.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "nb_pol30.jsonl": {
+   "rows": 90,
+   "stacks": [
+    "CTRL-NBIOT"
+   ],
+   "scenarios": [
+    "utility_wells"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124
+   ],
+   "barring": [
+    "ac",
+    "none"
+   ],
+   "overrides": [
+    "{\"stack_over\": {\"tx_policy\": \"elev_threshold\"}}"
+   ],
+   "loads_km2": [
+    4.0,
+    5.0,
+    6.0,
+    7.0,
+    8.0,
+    9.0,
+    10.0,
+    11.0,
+    12.0,
+    13.0,
+    14.0,
+    15.0,
+    16.0,
+    17.0,
+    18.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "nb_sens.jsonl": {
+   "rows": 243,
+   "stacks": [
+    "CTRL-NBIOT"
+   ],
+   "scenarios": [
+    "utility_wells"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124
+   ],
+   "barring": [
+    "ac",
+    "none"
+   ],
+   "overrides": [
+    "{\"bar_T\": 1.28}",
+    "{\"bar_T\": 20.48}",
+    "{\"bar_retry_s\": 4.0}",
+    "{\"bar_retry_s\": 64.0}",
+    "{\"coll_hi\": 0.45, \"coll_lo\": 0.3}",
+    "{\"coll_hi\": 0.75, \"coll_lo\": 0.6}",
+    "{\"g_over\": {\"npdcch_g_ra\": 64}}"
+   ],
+   "loads_km2": [
+    8.0,
+    9.0,
+    10.0,
+    11.0,
+    12.0,
+    13.0,
+    14.0,
+    15.0,
+    16.0,
+    17.0,
+    18.0,
+    19.0,
+    20.0,
+    21.0,
+    22.0,
+    23.0,
+    24.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "op_ltem.jsonl": {
+   "rows": 78,
+   "stacks": [
+    "OP-LB-LTEM"
+   ],
+   "scenarios": [
+    "utility_wells"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124
+   ],
+   "barring": [
+    "ac",
+    "none"
+   ],
+   "overrides": [
+    "{}"
+   ],
+   "loads_km2": [
+    20.0,
+    25.0,
+    30.0,
+    35.0,
+    40.0,
+    45.0,
+    50.0,
+    55.0,
+    60.0,
+    65.0,
+    70.0,
+    75.0,
+    80.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "op_nb.jsonl": {
+   "rows": 165,
+   "stacks": [
+    "OP-LB-NBIOT"
+   ],
+   "scenarios": [
+    "utility_wells"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124,
+    20261125,
+    20261126,
+    20261127,
+    20261128,
+    20261129,
+    20261130,
+    20261131
+   ],
+   "barring": [
+    "ac",
+    "none"
+   ],
+   "overrides": [
+    "{}"
+   ],
+   "loads_km2": [
+    6.0,
+    8.0,
+    10.0,
+    12.0,
+    14.0,
+    16.0,
+    18.0,
+    20.0,
+    22.0,
+    24.0,
+    26.0
+   ],
+   "model_version": "2.0.0"
+  },
+  "scen_load.jsonl": {
+   "rows": 144,
+   "stacks": [
+    "CTRL-LRFHSS",
+    "CTRL-NBIOT",
+    "CTRL-SS-LRFHSS",
+    "CTRL-SS-NBIOT",
+    "OP-LB-LTEM",
+    "OP-LB-NBIOT",
+    "OP-MSS-NBIOT"
+   ],
+   "scenarios": [
+    "agri_water",
+    "disaster_urban",
+    "logistics",
+    "utility_wells"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124
+   ],
+   "barring": [
+    "None",
+    "ac",
+    "none"
+   ],
+   "overrides": [
+    "{}"
+   ],
+   "loads_km2": [],
+   "model_version": "2.0.0"
+  },
+  "scen_load_fp.jsonl": {
+   "rows": 60,
+   "stacks": [
+    "CTRL-SS-LRFHSS",
+    "CTRL-SS-NBIOT",
+    "OP-MSS-NBIOT"
+   ],
+   "scenarios": [
+    "agri_water",
+    "disaster_urban",
+    "logistics",
+    "utility_wells"
+   ],
+   "seeds": [
+    20261122,
+    20261123,
+    20261124
+   ],
+   "barring": [
+    "None",
+    "ac",
+    "none"
+   ],
+   "overrides": [
+    "{}"
+   ],
+   "loads_km2": [],
+   "model_version": "2.0.0"
+  },
+  "trace_ac.json": {
+   "kind": "per-step trace",
+   "rows": 1
+  },
+  "trace_none.json": {
+   "kind": "per-step trace",
+   "rows": 1
+  },
+  "validate_mc.json": {
+   "kind": "validation output"
+  },
+  "validation_chrono.json": {
+   "kind": "validation output"
+  }
+ },
+ "checks": {
+  "monte_carlo": "ntnsim.validate.run(): 67 checks",
+  "chronological": "scripts/validate_chrono.py: 21 checks (frozen/chrono_runs/validation_chrono.json)"
+ },
+ "capacity_procedure": "scripts/chrono_capacity.py: first crossing of 0.9 per seed, linear interpolation on the density grid, mean and Student-t interval over seeds, seed-paired log-ratio intervals"
+}

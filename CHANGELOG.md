@@ -1,5 +1,31 @@
 # Changelog
 
+## v2.0.0 (paper version 18): chronological cell simulators
+
+Every load-dependent result now comes from two chronological simulators of the beam cell that serves the reference site, written in C (`ntnsim/csrc/cellsim.c`, `ntnsim/csrc/lorasim.c`) and driven from Python (`ntnsim/cellsim.py`, `ntnsim/lorasim.py`). One run covers the 24 h arrival window plus a 1 h warm-up; every message of the day is simulated (about 2.4 million at the NB-IoT control capacity).
+
+* **NB-IoT / LTE-M** (`cellsim`): message starts from the release profile of the executed schedules; devices from a library of 1600 link realisations per degree of elevation; NPRACH occasions per coverage level; contention resolved by Msg3 among every device that decoded the response (TR 37.868 practice); response jobs reach one FIFO downlink server shared with grants and final messages; responses sent only if their control ends inside the legal window (10 NPDCCH periods of Rmax x G, G = 8: 80 ms / 320 ms / 2.56 s; LTE-M 0.4 s); contention-resolution timer; backoff and level escalation; uplink pool of 48 x 3.75 kHz units (LTE-M 6 PRBs) with greedy earliest-start scheduling; EDT first transmission on the response grant; later HARQ attempts need downlink grants; chase combining on block fading; final message with re-sends; energy ledger on the same timeline; standard NB-IoT access barring (TS 36.331 5.3.3.14: ab-PerNRSRP thresh2/thresh1 with the NPRACH-level restriction, access-class bitmap) driven by a closed-loop controller (5.12 s updates, rotating classes, deferral with 16 s re-checks).
+* **LR-FHSS** (`lorasim`): every transmission on the air at its actual time with its own grid, hop sequence, power and fading; the gateway decodes each element against every overlapping co-channel element (time-weighted SIR, 6 dB capture, 4 dB SNR) and half-duplex blanking; confirmed mode with one acknowledgement transmitter per cell (reservation calendar, RX1 then RX2), every received copy acknowledged, NbTrans retransmissions after RETRANSMIT_TIMEOUT U(1,3) s (TS001-1.0.4) at their actual times.
+* **Estimand**: messages starting in step k weighted by 1/N_c(k), so the weighted delivery is that of a device at the site (the Monte Carlo model's pdr_deadline).
+* **Capacity**: delivery-versus-load curves on a grid, first crossing of 0.9 interpolated per seed, Student-t over seeds, seed-paired log-ratio intervals, equivalence margin +-10 % (`scripts/chrono_capacity.py`).
+* **Checks** (`scripts/validate_chrono.py`, 21): no FIFO or window violation over millions of downlink jobs, preamble sharing equal to its exact expectation, LR-FHSS receiver against the closed form of Ullah et al., agreement with the Monte Carlo model within 1 point at the scenario density, library-size convergence, conservation. Monte Carlo model: 67/67 checks.
+* **Provenance**: `frozen/results_v2.json` (v1.9.1 results with every chronologically covered entry replaced and marked), `frozen/chrono_v2.json`, `frozen/chrono_runs/` (every run), `frozen/MANIFEST.json`.
+
+| Quantity (utility wells, first visibility, devices/km²) | v2.0.0 |
+|---|---|
+| CTRL-LRFHSS uplink capacity | 10.88 [10.87, 10.90] |
+| CTRL-NBIOT uplink capacity, standard access barring | 12.76 [12.61, 12.91] |
+| CTRL-NBIOT uplink capacity, no barring | 9.12 [8.95, 9.29] |
+| Ratio NB-IoT / LR-FHSS, barring | 1.17 [1.16, 1.19] |
+| Ratio NB-IoT / LR-FHSS, no barring | 0.84 [0.82, 0.85] |
+| CTRL-NBIOT confirmed capacity, barring | 12.64 [12.49, 12.79] |
+| CTRL-LRFHSS confirmed capacity, NbTrans 1 / 3 / 8 | 2.70 [2.68, 2.71] / 4.37 [4.36, 4.38] / 4.77 [4.75, 4.79] |
+| Confirmed ratio, NbTrans 1 / 3 / 8 | 4.65 [4.56, 4.74] / 2.87 [2.81, 2.93] / 2.63 [2.58, 2.68] |
+| OP-LB-NBIOT uplink capacity, barring / no barring | 12.91 [12.75, 13.07] / 9.12 [8.86, 9.38] |
+| OP-LB-LTEM uplink capacity, barring / no barring | 60.6 (range 60.2 to 61.0, 3 seeds) / 42.1 (range 41.3 to 42.7, 3 seeds) |
+
+The v1.9.1 capacity ratios (1.70 with the idealised stationary barring, 0.90 without, 7.48 confirmed) are superseded. The Monte Carlo model also gains (v1.11, not used for any reported load-dependent number): legal response windows, Msg3 contention and access-class barring in the stationary fixed point, event-keyed streams and convergence diagnostics in the retransmission fixed point, time-ordered event replay in `racdes.nbiot_group_des`.
+
 ## v1.10.0: LoRaWAN confirmed retransmissions and an independent random-access reference
 
 **Confirmed retransmissions** (`ntnsim/retx.py`, global `lora_nbtrans`). A confirmed uplink without acknowledgment is sent again, up to NbTrans transmissions, after ACK_TIMEOUT = U(1, 3) s and the duty-cycle off-time, inside the contact and before the deadline. Each repeat re-reads the geometry; every transmission is offered load and every received copy is acknowledged, with the load multipliers solved by fixed-point iteration. `lora_nbtrans=1` (TS001-1.0.4 default) reproduces v1.9.1 exactly.

@@ -1,29 +1,53 @@
-"""Usage: PYTHONPATH=. python3 scripts/extval_rach_replay.py <ce_barring|uniform|rar_priority> <load_scale> <horizon_s>
-(load_scale 382 is the CTRL-NBIOT capacity, 19.45 devices/km^2; 203 the no-barring capacity)."""
-import sys, json, math
+"""Event-level replay of every NB-IoT group solved by the access/downlink fixed point (v1.11).
+Usage: PYTHONPATH=. python3 scripts/extval_rach_replay.py <ac_barring|uniform|rar_priority|ce_barring> <density_km2> [msgs_per_group]
+Each group with at least 20 link records is replayed for about msgs_per_group arrivals; results are weighted by
+the group's share of the Monte Carlo messages. Policy parameters (barring fractions, drops) come from the fixed
+point; arrivals, occasions, collisions, response queueing in arrival order, windows, Msg3 and contention
+resolution, backoff and escalation are simulated."""
+import sys, json, time
 import ntnsim.txn as TX
-from ntnsim.engine import run_case
+from ntnsim.engine import run_case, Case
 from ntnsim.racdes import nbiot_group_des
+pol, km2 = sys.argv[1], float(sys.argv[2])
+target = int(sys.argv[3]) if len(sys.argv) > 3 else 20000
 cap = []
 orig = TX.solve_group_policy
 def spy(case, items, lam, g, st, tech):
     r = orig(case, items, lam, g, st, tech)
     cap.append((case, items, lam, r)); return r
 TX.solve_group_policy = spy
-pol, ls = sys.argv[1], float(sys.argv[2])
-res = run_case('CTRL-NBIOT', 'utility_wells', g_over=dict(dl_policy=pol), scen_over=dict(load_scale=ls))
-print('engine on_time', round(res['pdr_deadline'], 4), 'causes', {k: round(v, 4) for k, v in res['causes'].items() if v > 0.001})
-cap.sort(key=lambda c: -len(c[1]))
-out = []
-for case, items, lam, r in cap[:4]:
-    L = len(r['al']); u = sum(1 - a for a in r['al'])
-    rr = TX.solve_group(case, items, lam, case.g, case.st, case.tech, u, case.g.get('dl_policy', 'ce_barring'))
+c0 = Case('CTRL-NBIOT', 'utility_wells')
+d0 = c0.devices_in_cell(45.0)[0] / c0.cell_area(45.0)
+res = run_case('CTRL-NBIOT', 'utility_wells', g_over=dict(dl_policy=pol), scen_over=dict(load_scale=km2 / d0))
+rows, wsum = [], 0
+agg = dict(fp=0.0, des=0.0, rho_fp=0.0, rho_des=0.0, late_fp=0.0, late_des=0.0, bar_fp=0.0, bar_des=0.0)
+t0 = time.time()
+for case, items, lam, r in cap:
+    if len(items) < 20:
+        continue
     acq = [x for x in items if x.get('acq')]
-    nb = [x for x in acq if rr['al'][x['l0']] > 0]; succ_fp = sum(x['_pa'] / rr['al'][x['l0']] for x in nb) / len(nb)
-    d = nbiot_group_des(case, items, lam, rr, horizon_s=float(sys.argv[3]))
-    row = dict(n_items=len(items), lam=round(lam, 3), barred_fp=round(1 - sum(rr['al'][x['l0']] for x in acq) / len(acq), 4), barred_des=round(d['barred'], 4),
-               succ_fp=round(succ_fp, 4), succ_des=round(d['access_success'], 4) if d['access_success'] is not None else None,
-               pc_fp=[round(p, 4) for p in rr['pc']], pc_des=[None if p is None else round(p, 4) for p in d['pc']],
-               rho_fp=round(rr['rho_dl_c'], 4), rho_des=round(d['rho_dl'], 4), w_fp=round(rr['w_dl'], 4), w_des=round(d['w_dl'], 4), n_des=d['n_msgs'], pd=round(rr['pd'], 4))
-    print(json.dumps(row)); out.append(row)
-json.dump(out, open(f'extval_rach_replay_{pol}_{int(ls)}.json', 'w'))
+    if not acq:
+        continue
+    nb = [x for x in acq if r['al'][x['l0']] > 0]
+    succ_fp = sum(x['_pa'] / r['al'][x['l0']] for x in nb) / len(nb) if nb else 0.0
+    bar_fp = 1 - sum(r['al'][x['l0']] for x in acq) / len(acq)
+    horizon = max(200.0, target / max(lam, 1e-6))
+    d = nbiot_group_des(case, items, lam, r, horizon_s=horizon, warm_s=0.1 * horizon)
+    w = len(items)
+    row = dict(n=w, lam=lam, b=r.get('b'), succ_fp=succ_fp, succ_des=d['access_success'], rho_fp=r['rho_dl_c'], rho_des=d['rho_dl'],
+               pl_fp=r.get('pl'), late_des=d['late'], bar_fp=bar_fp, bar_des=d['barred'], pc_fp=r['pc'], pc_des=d['pc'],
+               w_fp=r['w_dl'], w_des=d['w_dl'], inversions=d['inversions'])
+    rows.append(row)
+    if d['access_success'] is not None:
+        wsum += w
+        agg['fp'] += w * succ_fp; agg['des'] += w * d['access_success']
+        agg['rho_fp'] += w * r['rho_dl_c']; agg['rho_des'] += w * d['rho_dl']
+        agg['bar_fp'] += w * bar_fp; agg['bar_des'] += w * d['barred']
+for k in agg:
+    agg[k] /= max(wsum, 1)
+worst = max(rows, key=lambda x: abs((x['succ_des'] or 0) - x['succ_fp']))
+out = dict(policy=pol, density_km2=km2, engine_on_time=res['pdr_deadline'], groups=len(rows), weighted=agg,
+           max_abs_succ_diff=abs((worst['succ_des'] or 0) - worst['succ_fp']), worst=worst,
+           inversions=sum(x['inversions'] for x in rows), rows=rows, secs=round(time.time() - t0))
+json.dump(out, open(f'extval_rach_replay_{pol}_{km2:g}.json', 'w'), default=str)
+print(json.dumps({k: out[k] for k in ['policy', 'density_km2', 'engine_on_time', 'groups', 'weighted', 'max_abs_succ_diff', 'inversions', 'secs']}))

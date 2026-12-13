@@ -3,3 +3,4 @@ __pycache__/
 out/
 .ipynb_checkpoints/
 NTN_IoT_Operator_vs_LoRaWAN_Simulator_unexecuted.ipynb
+ntnsim/csrc/*.so

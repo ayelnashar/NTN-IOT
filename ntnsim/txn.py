@@ -75,10 +75,17 @@ def presim_message(tech, cfg, beta, snr, k_f, coh, rng, retx, spacing, n=N_PRESI
     return dict(jobs=jobs / n, s1=s1 / n, s2=s2 / n, p_fail=fail / n)
 
 
-def access_chain(l0, det, pc, pd, pm, n_lvl, n_max):
+def access_chain(l0, det, pc, pd, pm, n_lvl, n_max, pl=None, allowed=None):
     """Coverage-level chain: returns (P success, expected attempts per level,
-    expected detectable attempts per level)."""
+    expected detectable attempts per level).
+    v1.11: pl[l] is the probability that the response misses the response window at level l; allowed[l] says
+    whether the device may use level l (access-class barring per coverage level: a device moves only to a higher
+    level whose barring it passes, otherwise it stays on its level until the attempt budget ends)."""
     L = len(det)
+    if pl is None:
+        pl = [0.0] * L
+    if allowed is None:
+        allowed = [True] * L
     e_att, e_det = [0.0] * L, [0.0] * L
     succ = 0.0
     states = {(l0, 0): 1.0}
@@ -88,14 +95,15 @@ def access_chain(l0, det, pc, pd, pm, n_lvl, n_max):
             e_att[l] += p
             if det[l]:
                 e_det[l] += p
-                q = (1 - pc[l]) * (1 - pd) * (1 - pm[l])
+                q = (1 - pc[l]) * (1 - pd) * (1 - pm[l]) * (1 - pl[l])
             else:
                 q = 0.0
             succ += p * q
             pf = p * (1 - q)
             if pf <= 1e-15:
                 continue
-            nxt = (l + 1, 0) if (a + 1 >= n_lvl and l < L - 1) else (l, a + 1)
+            up = next((k for k in range(l + 1, L) if allowed[k]), None)
+            nxt = (up, 0) if (a + 1 >= n_lvl and up is not None) else (l, a + 1)
             new[nxt] = new.get(nxt, 0.0) + pf
         states = new
     return succ, e_att, e_det
@@ -151,7 +159,32 @@ def _pm(lk, level, req):
     return c[key]
 
 
-def solve_group(case, items, lam, g, st, tech, u_bar=0.0, policy="uniform", init=None, cls_cache=None):
+def ac_segments(b, l0):
+    """Access-class rank a ~ U(0,1); a device is barred at level l when a < b[l]. Returns the segments of the
+    admitted ranks at initial level l0 as (weight given admission, allowed-level tuple)."""
+    lo = b[l0]
+    if lo >= 1.0 - 1e-12:
+        return []
+    cuts = sorted({lo, 1.0} | {x for x in b if lo < x < 1.0})
+    out = []
+    for s0, s1 in zip(cuts[:-1], cuts[1:]):
+        out.append(((s1 - s0) / (1.0 - lo), tuple(x <= s0 + 1e-12 for x in b)))
+    return out
+
+
+def late_prob(rho_c, w, slack):
+    """P(response control ends after the window): M/G/1 wait with P(wait > 0) = rho and an exponential
+    conditional wait of mean w / rho (heavy-traffic approximation)."""
+    if slack <= 0:
+        return 1.0
+    if rho_c >= 1.0 or w == float("inf"):
+        return 1.0
+    if rho_c <= 0 or w <= 0:
+        return 0.0
+    return rho_c * math.exp(-slack * rho_c / w)
+
+
+def solve_group(case, items, lam, g, st, tech, u_bar=0.0, policy="uniform", init=None, cls_cache=None, bar=None):
     """Fixed point of access, uplink admission and downlink load for one group.
     items: link records of every device of the group (acquired or not).
     Devices with the same initial level, detectability and RAR-miss vector form
@@ -165,8 +198,18 @@ def solve_group(case, items, lam, g, st, tech, u_bar=0.0, policy="uniform", init
     scale = lam / len(items)
     cap_hz = case._cap_hz
     acq = [x for x in items if x.get("acq")]
-    al = [1.0 - min(1.0, max(0.0, u_bar - (L - 1 - l))) for l in range(L)]
+    if bar is not None:                        # v1.11 access-class barring per level, escalation restricted
+        b = list(bar)
+        restrict = True
+    else:                                      # v1.7 idealized continuous barring depth u_bar
+        b = [min(1.0, max(0.0, u_bar - (L - 1 - l))) for l in range(L)]
+        restrict = False
+    al = [1.0 - x for x in b]
+    win = getattr(case, "ra_win", [rach["rar_window_s"]] * L)
+    ctrl_s = getattr(case, "ra_ctrl_s", [0.0] * L)
+    use_win = g.get("ra_window_model", True) and hasattr(case, "ra_win")
     pc, pd, fdl = [0.0] * L, 0.0, 1.0
+    w_cur, rho_cur = 0.0, 0.0
     d_typ = [1] * L
     if init is not None:
         pc, pd, fdl, d_typ = list(init["pc"]), init["pd"], init["fdl"], list(init["d_typ"])
@@ -193,24 +236,41 @@ def solve_group(case, items, lam, g, st, tech, u_bar=0.0, policy="uniform", init
                 cnt[i_] += 1
             cls_cache[req_l] = (list(cl.keys()), idx, cnt)
         keys, idx, cnt = cls_cache[req_l]
-        chains = [access_chain(l0, det, pc, pd, pm, n_lvl, M) for (l0, det, pm) in keys]
+        pl = [late_prob(rho_cur, w_cur, win[l] - ctrl_s[l]) if use_win else 0.0 for l in range(L)]
+        chains = []
+        for (l0, det, pm) in keys:
+            segs = ac_segments(b, l0) if restrict else ([(1.0, tuple([True] * L))] if al[l0] > 0 else [])
+            sc_, ea, ed, w3 = 0.0, [0.0] * L, [0.0] * L, [0.0] * L
+            for wseg, allow in segs:
+                c_ = access_chain(l0, det, pc, pd, pm, n_lvl, M, pl, allow)
+                sc_ += wseg * c_[0]
+                for l in range(L):
+                    ea[l] += wseg * c_[1][l]; ed[l] += wseg * c_[2][l]
+                    # detected, collided attempts whose response is decoded in time: wasted Msg3 (v1.11)
+                    w3[l] += wseg * c_[2][l] * pc[l] * (1 - pd) * (1 - pm[l]) * (1 - pl[l])
+            chains.append((sc_, ea, ed, w3))
         lam_det = [0.0] * L
-        for (l0, _, _), chn, n_ in zip(keys, chains, cnt):
+        msg3_w = [0.0] * len(keys)
+        for k_i, ((l0, _, _), chn, n_) in enumerate(zip(keys, chains, cnt)):
             a = al[l0] * scale * n_
             for l in range(L):
                 lam_det[l] += a * chn[2][l]
+            msg3_w[k_i] = al[l0] * sum(chn[3])
         for x, i_ in zip(acq, idx):
             x["_pa"] = al[x["l0"]] * chains[i_][0]
+            x["_m3"] = msg3_w[i_]
         pc_new = [1 - math.exp(-lam_det[l] * per[l] / n_p[l]) for l in range(L)]
         rho_r = s2_r = rate_r = 0.0
         q_l = [0.0] * L
         for l in range(L):
             m = lam_det[l] * per[l]
             p_ne, e1, e2 = DL.rar_occasion_moments(tech, case.rar_tab[l], n_p[l], m)
-            rho_r += p_ne / per[l] * e1; s2_r += p_ne / per[l] * e2; rate_r += p_ne / per[l]
+            keep = 1.0 - pl[l]                    # v1.11: a response that cannot meet its window is not sent
+            rho_r += keep * p_ne / per[l] * e1; s2_r += keep * p_ne / per[l] * e2; rate_r += p_ne / per[l]
             q_l[l] = 1 - math.exp(-m / n_p[l]) if m > 0 else 0.0
             d_typ[l] = max(1, min(len(case.rar_tab[l]) - 1, int(round(1 + (n_p[l] - 1) * q_l[l]))))
         dreq = [(x["_pa"], x["res"] / cap_hz, x["res0"] / cap_hz) for x in ulx]
+        dreq += [(x["_m3"], x["res0"] / cap_hz, -1.0) for x in ulx if x.get("_m3", 0.0) > 0]   # granted, wasted Msg3
         ust, fac = ul_admission(dreq, scale, g)
         rho_t = s2_t = 0.0
         for x in ulx:
@@ -225,13 +285,22 @@ def solve_group(case, items, lam, g, st, tech, u_bar=0.0, policy="uniform", init
             pd_new = max(0.0, 1 - ra / rho_r) if rho_r > 0 else 0.0
             room = ra - min(rho_r, ra)
             fdl_new = min(1.0, room / rho_t) if rho_t > 0 else 1.0
-        else:                                   # ce_barring: barring handled outside, no dropping
+        else:                                   # ce_barring / ac_barring: barring handled outside, no dropping
             pd_new, fdl_new = 0.0, 1.0
         diff = max([abs(a - b) for a, b in zip(pc, pc_new)] + [abs(pd - pd_new), abs(fdl - fdl_new)])
         pc = [0.5 * a + 0.5 * b for a, b in zip(pc, pc_new)]
         pd, fdl = 0.5 * pd + 0.5 * pd_new, 0.5 * fdl + 0.5 * fdl_new
+        rho_c_ = rho_r * (1 - pd) + fdl * rho_t
+        s2_c_ = s2_r * (1 - pd) + fdl * s2_t
+        w_new = s2_c_ / (2 * (1 - rho_c_)) if rho_c_ < 1 else float("inf")
+        if use_win:
+            diff = max(diff, abs(rho_c_ - rho_cur), 0.0 if (w_new == float("inf") and w_cur == float("inf"))
+                       else abs(min(w_new, 1e6) - min(w_cur, 1e6)))
+            rho_cur = 0.5 * rho_cur + 0.5 * rho_c_ if it else rho_c_
+            w_cur = w_new if (w_new == float("inf") or w_cur == float("inf") or it == 0) else 0.5 * w_cur + 0.5 * w_new
         out = dict(pc=pc, pd=pd, fdl=fdl, rho_r=rho_r, rho_t=rho_t, s2_r=s2_r, s2_t=s2_t, rate_r=rate_r,
-                   q=q_l, d_typ=list(d_typ), ust=ust, fac=fac, al=al, lam_det=lam_det, scale=scale)
+                   q=q_l, d_typ=list(d_typ), ust=ust, fac=fac, al=al, b=list(b), restrict=restrict, pl=pl,
+                   lam_det=lam_det, scale=scale)
         if diff < 1e-7 and it > 2:
             break
     rho_c = out["rho_r"] * (1 - out["pd"]) + out["fdl"] * out["rho_t"]
@@ -248,8 +317,25 @@ def solve_group(case, items, lam, g, st, tech, u_bar=0.0, policy="uniform", init
 
 
 def solve_group_policy(case, items, lam, g, st, tech):
-    pol = g.get("dl_policy", "ce_barring")
+    pol = g.get("dl_policy", "ac_barring")
     cc = {}
+    if pol == "ac_barring":
+        # v1.11: access-class barring per coverage level (TS 36.331 ab-PerNRSRP with ab-BarringBitmap), set per
+        # load band from the traffic forecast: bar the deepest level in steps of one access class (10%) until the
+        # offered downlink load fits; devices may not escalate into levels where their class is barred.
+        L = len(case.rach["ce"])
+        step = g.get("ac_step", 0.1)
+        b = [0.0] * L
+        r = solve_group(case, items, lam, g, st, tech, policy=pol, cls_cache=cc, bar=b)
+        guard = 0
+        while r["rho_dl"] > g["rho_admit"] and guard < 200:
+            l = next((k for k in range(L - 1, -1, -1) if b[k] < 1.0 - 1e-9), None)
+            if l is None:
+                break
+            b[l] = min(1.0, round(b[l] + step, 10))
+            r = solve_group(case, items, lam, g, st, tech, policy=pol, init=r, cls_cache=cc, bar=b)
+            guard += 1
+        return r
     if pol != "ce_barring":
         return solve_group(case, items, lam, g, st, tech, 0.0, pol, cls_cache=cc)
     L = len(case.rach["ce"])
@@ -407,31 +493,51 @@ def run_cellular_dl(case, samples, rng, rng_dl, keep_samples, helpers):
             a, b = max(t0, 0.0), min(t1, lim)
             if b > a:
                 led[0] += i_ma * (b - a)
-        a_bar = stt["al"][lk["l0"]]
-        if a_bar < 1.0 and rng_dl.random() >= a_bar:            # CE-aware access barring
+        bar_ = stt.get("b", [1.0 - x for x in stt["al"]])
+        restrict = stt.get("restrict", False)
+        ac_rank = rng_dl.random()                                  # access class of the device (v1.11)
+        if restrict:
+            barred = ac_rank < bar_[lk["l0"]]
+        else:
+            a_bar = stt["al"][lk["l0"]]
+            barred = a_bar < 1.0 and ac_rank >= a_bar
+        if barred:                                                 # CE-aware access barring
             energies.append(v * led[0]); causes["blocked"] += 1; cec["blocked"] += 1
             lat.append(None); lat_conf.append(None); continue
-        W = stt["w_dl"] if stt["w_dl"] != float("inf") else s["left"]
+        W = stt["w_dl"]
+        W_g = W if W != float("inf") else s["left"]             # grant and final-message queueing (mean)
+        rho_c = stt.get("rho_dl_c", 0.0)
+        use_win = g.get("ra_window_model", True) and hasattr(case, "ra_win")
         rtt, spacing = lk["rtt"], lk["spacing"]
         fades_dl, ph_dl = {}, rng_dl.random() * coh
 
         def dl_ok(t0, dur, req):
             fad = A.faded_gain(rng_dl, fades_dl, ph_dl + t0, ph_dl + t0 + dur, coh, lk["k"])
             return lk["snr_dl"] + 10 * math.log10(max(fad, 1e-12)) >= req
+
+        def q_wait():
+            """Response queueing delay: zero with probability 1 - rho, else exponential of mean W / rho."""
+            if W == float("inf") or rho_c >= 1.0:
+                return float("inf")
+            if rho_c <= 0 or W <= 0 or rng_dl.random() >= rho_c:
+                return 0.0
+            return -math.log(1 - rng_dl.random()) * W / rho_c
         # ---- access with coverage-level transitions
         t, l, a_l, ok, why = 0.0, lk["l0"], 0, False, "collision"
         for _att in range(st["rach_max"]):
             if t >= lim:
                 break
             lv = rach["ce"][l]
+            win = case.ra_win[l] if use_win else rach["rar_window_s"]
             w0 = rng.random() * lv["period_s"]
             ch(dev["idle_ma"], t, t + w0); t += w0
             pre = lv["reps"] * rach["preamble_s"]
             ch(i_tx, t, t + pre); t += pre
-            ch(dev["idle_ma"], t, t + rtt); t += rtt
+            ch(dev["idle_ma"], t, t + rtt); t += rtt                 # window opens one round trip after the preamble
             det = lk["det"][l]
             coll = det and rng.random() < stt["pc"][l]
             sent = det and rng_dl.random() >= stt["pd"]
+            mon = win
             if sent:
                 q, n_p = stt["q"][l], lv["preambles"]
                 D = 1 + sum(1 for _ in range(n_p - 1) if rng_dl.random() < q)
@@ -442,23 +548,48 @@ def run_cellular_dl(case, samples, rng, rng_dl, keep_samples, helpers):
                 off = sum(DL.msg_time_s(tech, case.rar_tab[l][sz]["sf"]) for sz in sizes[:idx])
                 cp = case.rar_tab[l][sizes[idx]]
                 dur = cp["sf"] * 1e-3 / av
-                t_dec = t + W + off
-                got = dl_ok(t_dec, dur, cp["req"])
-                mon = max(rach["rar_window_s"], W + off + dur + DL.CTRL_GAP_S)
-                if got and not coll:
-                    ch(dev["rx_ma"], t, t_dec + dur + DL.CTRL_GAP_S); t = t_dec + dur + DL.CTRL_GAP_S
-                    ok = True; break
+                if use_win:
+                    wq = q_wait()
+                    ctrl_ = case.ra_ctrl_s[l]
+                    late = wq + off + ctrl_ > win
+                else:
+                    wq, late = (W if W != float("inf") else s["left"]), False
+                if not late:
+                    t_dec = t + wq + off
+                    got = dl_ok(t_dec, dur, cp["req"])
+                    if not use_win:
+                        mon = max(rach["rar_window_s"], wq + off + dur + DL.CTRL_GAP_S)
+                    if got and not coll:
+                        ch(dev["rx_ma"], t, t_dec + dur + DL.CTRL_GAP_S); t = t_dec + dur + DL.CTRL_GAP_S
+                        ok = True; break
+                    if got and coll and use_win:
+                        # collided device decoded its response: it sends Msg3 on the shared grant, the
+                        # transmissions collide, and it waits for the contention-resolution timer (v1.11)
+                        t_r = t_dec + dur + DL.CTRL_GAP_S
+                        ch(dev["rx_ma"], t, t_r)
+                        m3 = lk["t_tb"] if lk["ul_ok"] else 0.0
+                        ch(i_tx, t_r, t_r + m3)
+                        ch(dev["rx_ma"], t_r + m3, t_r + m3 + case.cr_timer[l])
+                        t = t_r + m3 + case.cr_timer[l]
+                        mon = 0.0
                 why = "collision" if coll else "dl"
             else:
-                cp = case.rar_tab[l][stt["d_typ"][l]]
-                mon = max(rach["rar_window_s"], W + DL.msg_time_s(tech, cp["sf"]))
+                if not use_win:
+                    cp = case.rar_tab[l][stt["d_typ"][l]]
+                    W_ = W if W != float("inf") else s["left"]
+                    mon = max(rach["rar_window_s"], W_ + DL.msg_time_s(tech, cp["sf"]))
                 why = "snr" if not det else "dl"
             ch(dev["rx_ma"], t, t + mon); t += mon
             bo = rng.random() * rach["backoff_s"]
             ch(dev["idle_ma"], t, t + bo); t += bo
             a_l += 1
-            if a_l >= g["ce_attempts"] and l < L - 1:
-                l, a_l = l + 1, 0
+            if a_l >= g["ce_attempts"]:
+                if restrict:
+                    up = next((k for k in range(l + 1, L) if ac_rank >= bar_[k]), None)
+                else:
+                    up = l + 1 if l < L - 1 else None
+                if up is not None:
+                    l, a_l = up, 0
         if not ok:
             energies.append(v * led[0]); causes[why] += 1; lat.append(None); lat_conf.append(None); continue
         if t > lim:
@@ -495,7 +626,7 @@ def run_cellular_dl(case, samples, rng, rng_dl, keep_samples, helpers):
                     for kk in range(retx + 1):
                         sfk, rqk = DL.escalate(tech, lk["dci"], kk, bm)
                         dur = sfk * 1e-3 / av
-                        ch(dev["idle_ma"], t, t + W); t += W
+                        ch(dev["idle_ma"], t, t + W_g); t += W_g
                         ch(dev["rx_ma"], t, t + dur + DL.CTRL_GAP_S)
                         n_grant_tx += 1
                         okg = dl_ok(t, dur, rqk); t += dur + DL.CTRL_GAP_S
@@ -523,7 +654,7 @@ def run_cellular_dl(case, samples, rng, rng_dl, keep_samples, helpers):
             for kk in range(retx + 1):
                 sfk, rqk = DL.escalate(tech, lk["fin"], kk, bm)
                 dur = sfk * 1e-3 / av
-                ch(dev["idle_ma"], t, t + W); t += W
+                ch(dev["idle_ma"], t, t + W_g); t += W_g
                 ch(dev["rx_ma"], t, t + dur + DL.CTRL_GAP_S)
                 okf = dl_ok(t, dur, rqk); t += dur + DL.CTRL_GAP_S
                 if okf:

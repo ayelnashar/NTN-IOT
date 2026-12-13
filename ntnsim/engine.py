@@ -60,7 +60,7 @@ from .antenna import SatAntenna
 from .rng import Rng
 from . import presets as PR
 
-MODEL_VERSION = "1.10.0"
+MODEL_VERSION = "2.0.0"
 _TL_CACHE = {}
 _PROF_CACHE = {}
 
@@ -207,6 +207,24 @@ class Case:
             self.dl_floor = self.g.get("dl_floor_db", DL.SNR_FLOOR_DB)
             self.rar_cfg = DL.rar_level_configs(self.tech, self.dl_beta, self.g["la_margin_db"], self.dl_floor)
             self.rar_tab = DL.rar_pdu_table(self.tech, self.dl_beta, self.g["la_margin_db"], self.dl_floor)
+            # v1.11: legal response windows and contention-resolution timers per coverage level.
+            # NB-IoT: window = pp x NPDCCH period, period = Rmax x G (TS 36.331 RACH-Info-NB, NPDCCH-ConfigCommon);
+            # Rmax is the smallest power of 2 that carries the response control at the level's SNR threshold.
+            # LTE-M: ra-ResponseWindowSize-r13 in subframes. The window opens one UE-satellite-gNB round trip
+            # after the preamble (TS 36.321 V17 5.1.4), which the transaction applies.
+            av_ = DL.TECH[self.tech]["avail"]
+            if self.tech == "NBIOT":
+                rmax = [2 ** math.ceil(math.log2(max(1, self.rar_tab[l][1]["ctrl"]["r"]))) for l in range(3)]
+                per_ = [r * self.g["npdcch_g_ra"] * 1e-3 for r in rmax]
+                self.ra_rmax = rmax
+                self.ra_win = [self.g["ra_window_pp"] * x for x in per_]
+                self.cr_timer = [self.g["cr_timer_pp"] * x for x in per_]
+            else:
+                self.ra_rmax = [None] * 3
+                self.ra_win = [self.g["ltem_ra_window_s"]] * 3
+                self.cr_timer = [self.g["ltem_cr_timer_s"]] * 3
+            self.ra_ctrl_s = [self.rar_tab[l][1]["ctrl"]["sf"] * 1e-3 / av_ if "sf" in self.rar_tab[l][1]["ctrl"]
+                              else self.rar_tab[l][1]["ctrl"]["r"] * 1e-3 / av_ for l in range(3)]
             # satellite-wide downlink RF power: one carrier in every beam of the footprint (D11)
             if "dl_rf_psd_dbw_mhz" in sat and self.ant.kind == "multibeam":
                 n_beams = G.footprint_area_km2(self.h, self.g["elev_mask_deg"]) / self.cell_area(45.0)

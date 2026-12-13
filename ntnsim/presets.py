@@ -207,7 +207,14 @@ GLOBAL = dict(
     dl_reuse=3,                 # multibeam downlink frequency reuse (TR 38.821 FRF 3)
     dl_retx_max=4,              # network re-sends of a missed grant or final message, repetitions doubled up to R_max
     dl_floor_db=-14.7,          # assumed acquisition limit: NPDSCH reference threshold (Matz et al. 2020, 164 dB MCL)
-    dl_policy="ce_barring",     # v1.7 downlink admission: 'uniform' | 'ce_barring' | 'rar_priority' (v1.6 stress)
+    dl_policy="ac_barring",     # v1.11: 'ac_barring' (access-class bitmap per coverage level, 10% steps, set per load band) |
+                                #        'ce_barring' (v1.7 idealized continuous controller) | 'uniform' | 'rar_priority'
+    ac_step=0.1,                # access-class barring granularity (10 access classes, TS 36.331 ab-BarringBitmap)
+    ra_window_pp=10,            # NB-IoT ra-ResponseWindowSize-NB: pp10 NPDCCH periods (largest value)
+    npdcch_g_ra=8,              # NB-IoT npdcch-StartSF-CSS-RA G (values 1.5..64)
+    cr_timer_pp=8,              # NB-IoT mac-ContentionResolutionTimer-NB: pp8 NPDCCH periods
+    ltem_ra_window_s=0.4,       # LTE-M ra-ResponseWindowSize-r13: sf400 (largest value)
+    ltem_cr_timer_s=0.4,        # LTE-M mac-ContentionResolutionTimer-r13: sf400
     ce_select="measured",       # v1.7 initial CE level: 'measured' (downlink thresholds) | 'max_ul_dl' (oracle)
     rx1_mapping="configured",   # v1.7 LoRaWAN RX1 rate in licensed bands: 'configured' (= RX2 rate) | 'eu868' (DR8 -> SF11)
     ack_policy="fastest",       # v1.7 LoRaWAN: 'fastest' (RX1 only if not slower than RX2) | 'rx1_first' (RX1 then RX2)

@@ -49,6 +49,7 @@ Random-access response (v1.7)
     larger batches are split into several PDUs. The RAR carries the uplink
     grant of the first Msg3 (EDT) transmission.
 """
+import functools
 import math
 
 NB_RE_SF = 152
@@ -75,11 +76,13 @@ def _shannon_db(bpr):
     return 10 * math.log10(2 ** bpr - 1)
 
 
+@functools.lru_cache(maxsize=None)
 def gap_db(beta):
     bpr = (DL_ANCHOR["tbs"] + 24) / (DL_ANCHOR["nsf"] * NB_RE_SF)
     return DL_ANCHOR["snr_db"] - (_shannon_db(bpr) - beta * 10 * math.log10(DL_ANCHOR["nrep"]))
 
 
+@functools.lru_cache(maxsize=None)
 def req_snr_db(bits, n_re, nrep, beta):
     return _shannon_db(bits / n_re) + gap_db(beta) - beta * 10 * math.log10(nrep)
 
