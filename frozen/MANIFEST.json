@@ -7,7 +7,7 @@
   "frozen/chrono_runs/": "Every chronological run, one JSON line per (stack, scenario, density, seed, policy, overrides), written by scripts/cellsim_curve.py, scripts/lorasim_curve.py and scripts/chrono_scenario_load.py.",
   "frozen/external_validation_v1_10.json": "Superseded by the chronological checks; kept for the record."
  },
- "generating_commit": "5bda0be3dcd3704a6c4c65c0e8161dbc37855c68",
+ "generating_commit": "1743961b6bb5c063d5928194b9746dca6b19469d",
  "runs": {
   "agri_lr.jsonl": {
    "rows": 36,
