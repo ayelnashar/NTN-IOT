@@ -568,7 +568,7 @@
   },
   "merged": {
    "chrono": "1743961b6bb5c063d5928194b9746dca6b19469d",
-   "chrono_v21": null,
+   "chrono_v21": "81c373d44222e9373e3012ba2fea74a0db8af3f4",
    "note": "entries with source='chronological v2.0' or 'chronological v2.1' replace the v1.9.1 values"
   }
  },
