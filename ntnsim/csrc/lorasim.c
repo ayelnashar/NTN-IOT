@@ -17,6 +17,14 @@
  * acknowledgement the device retransmits RETRANSMIT_TIMEOUT = U(1,3) s after
  * its RX2 window, up to NbTrans transmissions, if the transmission still fits
  * in the contact and the deadline (LoRaWAN TS001-1.0.4).
+ *
+ * v2.1: classic LoRa (one element of the packet's airtime on one of `grid`
+ * channels, same capture rule); blind copies sent at a fixed spacing whatever
+ * happens to earlier copies; other networks in the band, whose packets are
+ * actual transmissions that interfere but are neither counted nor
+ * acknowledged; and a duty-cycle budget per acknowledgement window, either a
+ * limit on the transmitter's on-time in any one-hour window (ETSI EN 300 220
+ * definition, default) or an off-time of T(1/d - 1) after each transmission.
  */
 #include <math.h>
 #include <stdint.h>
@@ -44,6 +52,9 @@ typedef struct {
     double scale; uint64_t seed;
     /* broad footprints: background devices spread over the footprint, probes at the site */
     int fp; const double *fp_cdf; double probe_q;
+    /* v2.1 */
+    const double *lam_probe;
+    double other_o; int copies; double cp_gap; double duty[2]; int duty_mode; double duty_T;
 } Cfg;
 
 typedef struct {
@@ -51,7 +62,12 @@ typedef struct {
     double W_cause[8];
     double n_arr, n_counted, n_tx, n_rx, n_ack, n_ack_rx1, n_noack, n_blank_el, n_el, ack_busy, unfinished;
     double rate_hist[64];          /* transmissions starting per second, histogram of 2 s windows (counts) */
+    double n_duty_block, n_other_tx;
+    double *lat_hist;              /* weighted uplink latency of delivered messages, LH_N log bins (may be NULL) */
+    double *ack_log; double ack_log_cap, n_ack_log;   /* (start, airtime, window) of every acknowledgement (may be NULL) */
 } Out;
+#define LH_N 400
+static inline int lh_bin(double x) { if (x < 0.01) return 0; int b = (int)floor((log10(x) + 2.0) * 50.0) + 1; return b < LH_N ? b : LH_N - 1; }
 
 enum { C_OK, C_SNR, C_DOP, C_COLL, C_NOCOV, C_BLOCK, C_EXP, C_DL };
 
@@ -95,7 +111,7 @@ static double fade_avg(Fade *f, Rng *r, double t0, double t1, double coh, double
 }
 
 typedef struct {
-    int rec, step, counted, alive, n_tx, got_ul, bin;
+    int rec, step, counted, alive, n_tx, got_ul, bin, other, last_cause;
     double gt, lim, w, e, t_start, lat_ul, ph;
     long txid; int ch[MAXE]; float pw[MAXE]; float fd[MAXE];
     Rng rng; Fade ful, fdl;
@@ -149,6 +165,11 @@ static void ak_add(double a, double b, double now) {
     AK[2 * n_ak] = a; AK[2 * n_ak + 1] = b; n_ak++;
 }
 
+/* duty-cycle budget per acknowledgement window: transmissions in time order, one-hour window or off-time */
+typedef struct { double *s, *e; int head, n, cap; double sum, next_ok; } Duty;
+static Duty DU[2];
+static int duty_ok(int w, double a, double dur);
+static void duty_add(int w, double a, double dur);
 static const Cfg *C; static Out *O; static Rng G; static long txc; static uint64_t serial;
 static double el_s[MAXE], el_e[MAXE]; static int n_el;
 static double win_cnt_t0; static double win_cnt;
@@ -161,7 +182,8 @@ static void finish(int id, int cause) {
     if (m->counted) {
         double w = m->w;
         O->W += w; O->W_cause[cause] += w; O->W_e += w * m->e; O->W_tx += w * m->n_tx;
-        if (m->got_ul) { O->W_del += w; O->W_lat += w * m->lat_ul; if (m->lat_ul <= C->deadline + 1e-9) O->W_ok += w; }
+        if (m->got_ul) { O->W_del += w; O->W_lat += w * m->lat_ul; if (m->lat_ul <= C->deadline + 1e-9) O->W_ok += w;
+                         if (O->lat_hist) O->lat_hist[lh_bin(m->lat_ul)] += w; }
         if (cause == C_OK && C->confirmed) O->W_conf += w;     /* acknowledged in time (checked by caller) */
     }
     freel[n_free++] = id;
@@ -169,7 +191,7 @@ static void finish(int id, int cause) {
 
 static void tx_start(int id, double t) {
     Msg *m = &M[id];
-    m->t_start = t; m->n_tx++; m->txid = ++txc; O->n_tx += 1;
+    m->t_start = t; m->n_tx++; m->txid = ++txc; if (m->other) O->n_other_tx += 1; else O->n_tx += 1;
     m->e += C->i_tx * (n_el ? el_e[n_el - 1] : 0) + C->i_rx * (C->w_det[0] * C->used[0] + C->w_det[1]);
     if (t - win_cnt_t0 >= 2.0) {                           /* offered-rate histogram over 2 s windows */
         if (win_cnt_t0 >= C->win_lo && win_cnt_t0 < C->win_hi) { int b = (int)(win_cnt / 2.0 / 4.0); if (b > 63) b = 63; O->rate_hist[b] += 1; }
@@ -200,11 +222,11 @@ static void tx_end(int id, double t) {
             double a = m->t_start + el_s[k], b = m->t_start + el_e[k], dur = b - a;
             O->n_el += 1;
             if (snr0 + 10 * log10(fmax(m->fd[k], 1e-12)) < C->snr_req) { n_snr++; continue; }
-            if (C->half_duplex && !ak_free(a - rtt, b - rtt)) { O->n_blank_el += 1; n_col++; continue; }
+            if (C->half_duplex && !ak_free(a + rtt, b + rtt))   /* the acknowledgement calendar is in device time at the receive window */ { O->n_blank_el += 1; n_col++; continue; }
             Chan *q = &CH[m->ch[k]]; double si = 0; int keep = 0;
             for (int i = 0; i < q->n; i++) {             /* scan and drop elements that can no longer overlap */
                 El *x = &q->v[i];
-                if (x->e < t - 3.0) continue;             /* every packet lasts less than 3 s */
+                if (x->e < t - el_e[n_el - 1] - 0.5) continue;   /* cannot overlap any later element */
                 q->v[keep++] = *x;
                 if (x->tx == m->txid || x->e <= a || x->s >= b) continue;
                 si += x->pw * (fmin(b, x->e) - fmax(a, x->s)) / dur;
@@ -215,15 +237,30 @@ static void tx_end(int id, double t) {
         }
         ok = hdr >= 1 && frag >= C->need;
     }
+    int cause = !C->dop_ok[stepof(m->t_start)] ? C_DOP : (n_snr >= n_col ? C_SNR : C_COLL);
     if (ok) {
-        O->n_rx += 1;
+        if (!m->other) O->n_rx += 1;
         if (!m->got_ul) { m->got_ul = 1; m->lat_ul = t + (C->gd_ul >= 0 ? C->gd_ul : rtt / 2) - m->gt; }
-        if (!C->confirmed) { finish(id, m->lat_ul <= C->deadline + 1e-9 ? C_OK : C_EXP); return; }
+    } else m->last_cause = cause;
+    if (m->other || !C->confirmed) {                      /* unconfirmed: blind copies at a fixed spacing */
+        if (m->n_tx < C->copies) {
+            double tn = m->t_start + C->cp_gap;
+            if (tn + el_e[n_el - 1] <= m->lim) { push(tn, E_TX, id, 0); return; }
+        }
+        if (m->got_ul) finish(id, m->lat_ul <= C->deadline + 1e-9 ? C_OK : C_EXP);
+        else finish(id, m->last_cause);
+        return;
+    }
+    if (ok) {
         int w = -1;
         for (int q = 0; q < 2; q++) {
             if (!C->used[q]) continue;
             double a = t + C->delay[q];
-            if (ak_free(a, a + C->t_ack[q])) { w = q; ak_add(a, a + C->t_ack[q], t); O->ack_busy += C->t_ack[q]; break; }
+            if (!ak_free(a, a + C->t_ack[q])) continue;
+            if (!duty_ok(q, a, C->t_ack[q])) { O->n_duty_block += 1; continue; }
+            w = q; ak_add(a, a + C->t_ack[q], t); duty_add(q, a, C->t_ack[q]); O->ack_busy += C->t_ack[q];
+            if (O->ack_log && O->n_ack_log < O->ack_log_cap) { int k = (int)O->n_ack_log; O->ack_log[3 * k] = a; O->ack_log[3 * k + 1] = C->t_ack[q]; O->ack_log[3 * k + 2] = q; O->n_ack_log += 1; }
+            break;
         }
         if (w >= 0) {
             O->n_ack += 1; if (w == 0) O->n_ack_rx1 += 1;
@@ -236,20 +273,48 @@ static void tx_end(int id, double t) {
                 finish(id, C_EXP); return;
             }
         } else O->n_noack += 1;
-    } else if (!C->confirmed) { finish(id, !C->dop_ok[stepof(m->t_start)] ? C_DOP : (n_snr >= n_col ? C_SNR : C_COLL)); return; }
+    }
     /* confirmed, no acknowledgement received: retransmit if allowed */
-    if (m->n_tx >= C->nbtrans) { finish(id, m->got_ul ? C_DL : (!C->dop_ok[stepof(m->t_start)] ? C_DOP : (n_snr >= n_col ? C_SNR : C_COLL))); return; }
+    if (m->n_tx >= C->nbtrans) { finish(id, m->got_ul ? C_DL : m->last_cause); return; }
     double tn = t + C->delay[1] + C->w_det[1] + C->rto_lo + (C->rto_hi - C->rto_lo) * ur(&m->rng);
     if (tn < m->t_start + C->off_t) tn = m->t_start + C->off_t;
     if (tn + el_e[n_el - 1] > m->lim) { finish(id, m->got_ul ? C_DL : lim_cause(m)); return; }
     push(tn, E_TX, id, 0);
 }
 
+static int duty_ok(int w, double a, double dur) {
+    double d = C->duty[w];
+    if (d <= 0) return 1;
+    Duty *q = &DU[w];
+    if (C->duty_mode == 1) return a >= q->next_ok - 1e-12;
+    double ws = a + dur - C->duty_T;                       /* the hour that ends with this transmission */
+    while (q->n && q->e[q->head] <= ws) { q->sum -= q->e[q->head] - q->s[q->head]; q->head = (q->head + 1) % q->cap; q->n--; }
+    double used = q->sum;
+    if (q->n && q->s[q->head] < ws) used -= ws - q->s[q->head];
+    return used + dur <= d * C->duty_T + 1e-12;
+}
+static void duty_add(int w, double a, double dur) {
+    double d = C->duty[w];
+    if (d <= 0) return;
+    Duty *q = &DU[w];
+    if (C->duty_mode == 1) { q->next_ok = a + dur / d; return; }
+    if (q->n == q->cap) {
+        int nc = q->cap ? 2 * q->cap : 1024; double *ns = malloc(nc * sizeof(double)), *ne = malloc(nc * sizeof(double));
+        for (int i = 0; i < q->n; i++) { ns[i] = q->s[(q->head + i) % (q->cap ? q->cap : 1)]; ne[i] = q->e[(q->head + i) % (q->cap ? q->cap : 1)]; }
+        free(q->s); free(q->e); q->s = ns; q->e = ne; q->head = 0; q->cap = nc;
+    }
+    int k = (q->head + q->n) % q->cap; q->s[k] = a; q->e[k] = a + dur; q->n++; q->sum += dur;
+}
+
 static void do_step(int j, double t) {
     if (j + 1 < C->n_steps && (j + 1) * C->dt < C->t1) push((j + 1) * C->dt, E_STEP, j + 1, 0);
-    double lam = C->lam1[j] * C->scale;
-    if (lam <= 0) return;
-    long n = poisson(&G, lam * C->dt);
+    double lam = C->lam1[j] * C->scale, lam_o = lam * C->other_o;
+    /* broad footprints (v2.1): probes at the site's release rate, background at the smoothed footprint rate */
+    double lamp = C->fp ? C->lam_probe[j] * C->scale * C->probe_q : 0.0;
+    if (C->fp) lam *= 1.0 - C->probe_q;
+    if (lam <= 0 && lamp <= 0) return;
+    long n_pr = C->fp ? poisson(&G, lamp * C->dt) : 0;
+    long n_own = n_pr + poisson(&G, lam * C->dt), n = n_own + poisson(&G, lam_o * C->dt);
     int nw = C->wait_off[j + 1] - C->wait_off[j];
     int b0 = C->ebin[j];
     double toa = el_e[n_el - 1];
@@ -260,11 +325,12 @@ static void do_step(int j, double t) {
         m->rng.s = sm64(&sd); fade_init(&m->ful); fade_init(&m->fdl);
         double span = fmin(C->dt, C->cend[j] - toa - t); if (span <= 0) span = C->dt;
         double ts = t + ur(&G) * span;
-        double wait = nw > 0 ? C->wait_val[C->wait_off[j] + ri(&m->rng, nw)] : 0.0;
+        m->other = i >= n_own;
+        int probe = C->fp ? i < n_pr : !m->other, b = b0;
+        double wait = (probe && nw > 0) ? C->wait_val[C->wait_off[j] + ri(&m->rng, nw)] : 0.0;
         m->gt = ts - wait; m->step = j; m->alive = 1; m->w = C->wgt[j];
-        int b = b0, probe = 1;
-        if (C->fp && ur(&G) >= C->probe_q) {          /* background device somewhere in the footprint */
-            double u = ur(&G); probe = 0; b = 0;
+        if (!probe && C->fp) {          /* background device somewhere in the footprint */
+            double u = ur(&G); b = 0;
             while (b < C->n_bins - 1 && C->fp_cdf[b] < u) b++;
         }
         int nb = C->bin_off[b + 1] - C->bin_off[b];
@@ -273,7 +339,7 @@ static void do_step(int j, double t) {
         m->rec = C->bin_off[b] + ri(&m->rng, nb);
         m->lim = fmin(C->cend[j], m->gt + C->deadline); m->e = C->e_fix;
         m->ph = ur(&m->rng) * C->coh;
-        O->n_arr += 1; if (m->counted) O->n_counted += 1;
+        if (!m->other) { O->n_arr += 1; if (m->counted) O->n_counted += 1; }
         if (ts + toa > m->lim) { finish(id, lim_cause(m)); continue; }
         push(ts, E_TX, id, 0);
     }
@@ -282,6 +348,7 @@ static void do_step(int j, double t) {
 int lorasim_run(const Cfg *cfg, Out *out) {
     C = cfg; O = out;
     n_m = n_free = 0; n_h = 0; seqc = 0; txc = 0; serial = 0; n_ak = 0;
+    memset(DU, 0, sizeof(DU)); DU[0].next_ok = DU[1].next_ok = -1e30;
     G.s = cfg->seed * 0xA24BAED4963EE407ULL + 777; G.has = 0;
     n_el = 0; double t = 0;
     for (int k = 0; k < cfg->nh; k++) { el_s[n_el] = t; el_e[n_el] = t + cfg->th; t += cfg->th; n_el++; }
@@ -304,6 +371,8 @@ int lorasim_run(const Cfg *cfg, Out *out) {
     out->unfinished = unf;
     for (int c = 0; c < n_ch; c++) free(CH[c].v);
     free(CH); free(M); free(freel); free(H); free(AK);
+    for (int w = 0; w < 2; w++) { free(DU[w].s); free(DU[w].e); }
+    memset(DU, 0, sizeof(DU));
     M = NULL; freel = NULL; H = NULL; AK = NULL; cap_m = cap_h = cap_ak = 0;
     return 0;
 }

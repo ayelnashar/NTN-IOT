@@ -109,7 +109,14 @@ heat("battery_years", lambda v: f"{v:.1f}", None, "p_battery", "Battery life (ye
 # latency ---------------------------------------------------------------------------------------------
 fig, ax = plt.subplots(figsize=(W1, 2.2))
 for s in MAIN:
-    L = R["scenario_matrix"]["utility_wells"][s]["latencies"]
+    e_ = R["scenario_matrix"]["utility_wells"][s]
+    if e_.get("latency_cdf"):              # v2.1: histogram of the chronological simulation (fraction of all messages)
+        xs, ys = e_["latency_cdf"]["edges_s"], e_["latency_cdf"]["delivered_fraction"]
+        keep = [(x, y) for x, y in zip(xs, ys) if y > 0]
+        if keep:
+            ax.step([x / 60 for x, _ in keep], [y for _, y in keep], color=COL[s], ls=_ls(s), where="post", label=s)
+        continue
+    L = e_["latencies"]
     lat = sorted(x for x in L if x is not None)
     if lat:
         ax.step([x / 60 for x in lat], [(i + 1) / len(L) for i in range(len(lat))], color=COL[s], ls=_ls(s),
@@ -204,6 +211,8 @@ def gp_rows(s):
     GP_MIN_DELIVERED messages: a display cutoff of the sample, not a capacity limit. Points below the cutoff
     inside the kept range are not drawn."""
     rows = sorted((r for r in R["goodput"][s] if r["devices_per_cell"] > 0), key=lambda r: r["devices_per_cell"])
+    if rows and str(rows[-1].get("source", "")).startswith("chronological"):
+        return [r for r in rows if r["pdr"] > 1e-4]          # every message of the day: no sample cutoff
     cnt = [r["pdr"] * GP_N for r in rows]
     idx = [i for i, c in enumerate(cnt) if c >= GP_MIN_DELIVERED - 1e-9]
     return [r for r, c in zip(rows[:max(idx) + 1], cnt) if c >= GP_MIN_DELIVERED - 1e-9] if idx else []

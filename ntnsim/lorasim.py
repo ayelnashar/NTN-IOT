@@ -1,4 +1,4 @@
-"""Chronological LR-FHSS cell simulator (v2.0): Python driver for csrc/lorasim.c.
+"""Chronological LR-FHSS and LoRa cell simulator (v2.1): Python driver for csrc/lorasim.c.
 
 Same timeline, message stream, estimand and weights as cellsim.py. The link
 library holds, per 1-degree elevation bin, independent device realisations:
@@ -17,7 +17,7 @@ import subprocess
 from . import downlink as DL
 from . import energy as E
 from . import phy as P
-from .cellsim import _arr, footprint_cdf, timeline_inputs, DP, IP
+from .cellsim import _arr, footprint_cdf, site_share, timeline_inputs, lat_summary, DP, IP, LH_N
 from .engine import Case
 from .rng import Rng
 
@@ -44,7 +44,9 @@ class Cfg(ctypes.Structure):
                 ("off_t", ctypes.c_double), ("rto_lo", ctypes.c_double), ("rto_hi", ctypes.c_double),
                 ("i_tx", ctypes.c_double), ("i_rx", ctypes.c_double), ("e_fix", ctypes.c_double),
                 ("scale", ctypes.c_double), ("seed", ctypes.c_uint64),
-                ("fp", ctypes.c_int), ("fp_cdf", DP), ("probe_q", ctypes.c_double)]
+                ("fp", ctypes.c_int), ("fp_cdf", DP), ("probe_q", ctypes.c_double), ("lam_probe", DP),
+                ("other_o", ctypes.c_double), ("copies", ctypes.c_int), ("cp_gap", ctypes.c_double),
+                ("duty", ctypes.c_double * 2), ("duty_mode", ctypes.c_int), ("duty_T", ctypes.c_double)]
 
 
 class Out(ctypes.Structure):
@@ -52,7 +54,9 @@ class Out(ctypes.Structure):
                [("W_cause", ctypes.c_double * 8)] + \
                [(n, ctypes.c_double) for n in ("n_arr", "n_counted", "n_tx", "n_rx", "n_ack", "n_ack_rx1", "n_noack",
                                                "n_blank_el", "n_el", "ack_busy", "unfinished")] + \
-               [("rate_hist", ctypes.c_double * 64)]
+               [("rate_hist", ctypes.c_double * 64)] + \
+               [("n_duty_block", ctypes.c_double), ("n_other_tx", ctypes.c_double), ("lat_hist", DP),
+                ("ack_log", DP), ("ack_log_cap", ctypes.c_double), ("n_ack_log", ctypes.c_double)]
 
 
 def _lib():
@@ -102,23 +106,29 @@ def link_library(case, n_per_bin=400, seed=None):
     if path:
         import pickle
         os.makedirs(cdir, exist_ok=True)
-        with open(path + ".tmp", "wb") as fh:
+        tmp = "%s.%d.tmp" % (path, os.getpid())         # per-process temporary name: parallel runs may build the same library
+        with open(tmp, "wb") as fh:
             pickle.dump(bins, fh)
-        os.replace(path + ".tmp", path)
+        os.replace(tmp, path)
     return bins
 
 
 def run(stack, scen, scale, seed=None, confirmed=False, nbtrans=1, stack_over=None, scen_over=None, g_over=None,
-        cache_dir=None, n_per_bin=400, warm_s=3600.0, capture_db=None, lib_seed=None, const_rate=None, probe_q=0.1):
+        cache_dir=None, n_per_bin=400, warm_s=3600.0, capture_db=None, lib_seed=None, const_rate=None, probe_q=None,
+        duty_mode="hour", ack_log=0):
     """const_rate (packets/s): verification mode with a constant Poisson stream, one long contact, no
-    deadline and estimand weights 1 (for comparison with closed-form collision models)."""
+    deadline and estimand weights 1 (for comparison with closed-form collision models).
+    duty_mode: 'hour' (transmitter on-time in any one-hour window within the limit, ETSI EN 300 220) or
+    'offtime' (an off-time of T(1/d - 1) after each acknowledgement, as LoRaWAN stacks implement it)."""
     so = dict(scen_over or {}, load_scale=1.0)
     go = dict(g_over or {})
     if seed is not None:
         go["seed"] = seed
     case = Case(stack, scen, stack_over=stack_over, scen_over=so, g_over=go, cache_dir=cache_dir)
     st, sc, g = case.st, case.sc, case.g
-    assert case.tech == "LRFHSS" and st.get("copies", 1) == 1 and not st.get("other_networks_load")
+    assert case.tech in ("LRFHSS", "LORA")
+    copies = int(st.get("copies", 1))
+    assert not (confirmed and copies > 1), "blind copies are modelled for unconfirmed uplinks"
     tk = json.dumps([stack, scen, stack_over, so, {k: v for k, v in go.items() if k not in ("seed", "n_mc")}],
                     sort_keys=True, default=str)
     if tk not in _TLI:
@@ -131,7 +141,10 @@ def run(stack, scen, scale, seed=None, confirmed=False, nbtrans=1, stack_over=No
                 dop.append(0); continue
             fdr = -case.f * tl["rra"][j] / 299792.458
             off = abs(-case.f * tl["rr_kms"][j] / 299792.458) + g["osc_ppm"] * 1e-6 * case.f
-            dop.append(int(P.lrfhss_doppler_ok(fdr) and (acq is None or off <= acq)))
+            if case.tech == "LORA":
+                dop.append(int(P.lora_doppler_ok(st["sf"], 125e3, off, fdr)))
+            else:
+                dop.append(int(P.lrfhss_doppler_ok(fdr) and (acq is None or off <= acq)))
         T["dop"] = dop
         _TLI[tk] = T
     T = _TLI[tk]
@@ -145,19 +158,25 @@ def run(stack, scen, scale, seed=None, confirmed=False, nbtrans=1, stack_over=No
     boff = [0]
     for b in lib:
         boff.append(boff[-1] + len(b))
-    fr = case.frame
+    if case.tech == "LORA":       # one element of the packet's airtime on one of the channels
+        fr = dict(nh=1, nf=0, need=0, C=int(st["channels"]), grid=int(st["channels"]), t_last_s=0.0,
+                  snr_req_db=case.snr_req)
+        th, tf, obw = case.toa, 0.0, 125e3
+    else:
+        fr = case.frame
+        th, tf, obw = P.LRFHSS_TH_S, P.LRFHSS_TF_S, P.LRFHSS_OBW_HZ
     dev = E.DEVICES[st["device"]]
     wins = case.ack_win
     dcl = st.get("duty_cycle_limit")
-    if any(w["duty"] is not None for w in wins if w["used"]):
-        raise NotImplementedError("downlink duty-cycle budgets are not modelled in the chronological simulator")
     keep = []
 
     def K(vals, typ=ctypes.c_double):
         a = _arr(vals, typ); keep.append(a); return ctypes.cast(a, ctypes.POINTER(typ))
     cfg = Cfg()
     cfg.n_steps, cfg.dt = T["n"], T["dt"]
-    cfg.lam1, cfg.rtt, cfg.cend, cfg.wgt = K(T["lam1"]), K(T["rtt"]), K(T["cend"]), K(T["wgt"])
+    # the Monte Carlo rate of @eq:rate counts copies and other networks; here both are actual transmissions
+    div = (1.0 + float(st.get("other_networks_load") or 0.0)) * copies
+    cfg.lam1, cfg.rtt, cfg.cend, cfg.wgt = K([x / div for x in T["lam1"]]), K(T["rtt"]), K(T["cend"]), K(T["wgt"])
     cfg.ebin, cfg.dop_ok = K(T["ebin"], ctypes.c_int), K(T["dop"], ctypes.c_int)
     cfg.wait_off, cfg.wait_val = K(T["woff"], ctypes.c_int), K(T["wval"])
     cfg.n_bins, cfg.bin_off = len(lib), K(boff, ctypes.c_int)
@@ -166,8 +185,8 @@ def run(stack, scen, scale, seed=None, confirmed=False, nbtrans=1, stack_over=No
     cfg.n0_bin = K([case.n0_eff(10.0 + b) for b in range(81)])
     cfg.nh, cfg.nf, cfg.need = fr["nh"], fr["nf"], fr["need"]
     cfg.n_grids, cfg.grid = fr["C"] // fr["grid"], fr["grid"]
-    cfg.th, cfg.tf, cfg.t_last = P.LRFHSS_TH_S, P.LRFHSS_TF_S, fr["t_last_s"]
-    cfg.snr_req, cfg.obw_db = fr["snr_req_db"], 10 * math.log10(P.LRFHSS_OBW_HZ)
+    cfg.th, cfg.tf, cfg.t_last = th, tf, fr["t_last_s"]
+    cfg.snr_req, cfg.obw_db = fr["snr_req_db"], 10 * math.log10(obw)
     cfg.capture_db = g["capture_db"] if capture_db is None else capture_db
     dl = sc["deadline_s"] if const_rate is None else 1e9
     cfg.t0, cfg.t1 = T["lo"] - warm_s, (T["hi"] + dl + 60.0) if const_rate is None else T["hi"] + 60.0
@@ -185,8 +204,16 @@ def run(stack, scen, scale, seed=None, confirmed=False, nbtrans=1, stack_over=No
     cfg.e_fix = dev["mcu_ma"] * dev["mcu_s"] + (dev["gnss_ma"] * dev["gnss_hot_s"] if sc["gnss_per_msg"] else 0.0)
     cfg.scale, cfg.seed = scale, g["seed"]
     if case.ant.kind != "multibeam" and const_rate is None:
-        cfg.fp, cfg.fp_cdf, cfg.probe_q = 1, K(footprint_cdf(case)), probe_q
+        cfg.fp, cfg.fp_cdf, cfg.probe_q, cfg.lam_probe = 1, K(footprint_cdf(case)), site_share(case, probe_q), K([x / div for x in T["lamp"]])
+    cfg.other_o = float(st.get("other_networks_load") or 0.0) if const_rate is None else 0.0
+    cfg.copies, cfg.cp_gap = copies, case.toa + case.gap
+    for w in range(2):
+        cfg.duty[w] = wins[w]["duty"] if (wins[w]["used"] and wins[w]["duty"]) else 0.0
+    cfg.duty_mode, cfg.duty_T = {"hour": 0, "offtime": 1}[duty_mode], 3600.0
     out = Out()
+    lh = (ctypes.c_double * LH_N)(); out.lat_hist = ctypes.cast(lh, DP)
+    if ack_log:
+        al = (ctypes.c_double * (3 * ack_log))(); out.ack_log, out.ack_log_cap = ctypes.cast(al, DP), float(ack_log)
     _lib().lorasim_run(ctypes.byref(cfg), ctypes.byref(out))
     W = out.W or 1.0
     f_ok = T["f_ok"]
@@ -206,10 +233,15 @@ def run(stack, scen, scale, seed=None, confirmed=False, nbtrans=1, stack_over=No
                 pdr_deadline=f_ok * out.W_ok / W, pdr=f_ok * out.W_del / W,
                 pdr_deadline_confirmed=(f_ok * out.W_conf / W) if confirmed else None,
                 latency_mean_s=(out.W_lat / out.W_del) if out.W_del else None,
-                energy_per_msg_j=v * out.W_e / W, tx_per_msg=out.W_tx / W,
-                causes={k: f_ok * out.W_cause[i] / W for i, k in enumerate(CAUSES)},
+                energy_per_msg_j=f_ok * v * out.W_e / W, tx_per_msg=out.W_tx / W,
+                causes={k: f_ok * out.W_cause[i] / W + (T["f_exp"] if k == "expired" else T["f_lost"] if k == "no_coverage" else 0.0)
+                        for i, k in enumerate(CAUSES)},
                 n_arrivals=out.n_arr, n_counted=out.n_counted, transmissions=out.n_tx, received=out.n_rx,
                 acks=out.n_ack, acks_rx1=out.n_ack_rx1, no_ack_slot=out.n_noack, blanked_elements=out.n_blank_el,
                 ack_tx_busy_s=out.ack_busy, unfinished=out.unfinished, lost_frac=T["f_lost"],
                 expired_frac=T["f_exp"],
-                offered_rate_pkts_s_upper_q={str(k): v_ for k, v_ in q.items()}, capture_db=cfg.capture_db)
+                offered_rate_pkts_s_upper_q={str(k): v_ for k, v_ in q.items()}, capture_db=cfg.capture_db,
+                acks_refused_by_duty=out.n_duty_block, other_network_tx=out.n_other_tx, duty_mode=duty_mode,
+                lat_hist=[f_ok * x / W for x in lh],
+                ack_log=[tuple(al[3 * i:3 * i + 3]) for i in range(int(out.n_ack_log))] if ack_log else None,
+                **{k: lat_summary(list(lh), 1.0)[k2] for k, k2 in (("latency_p50_s", "p50"), ("latency_p95_s", "p95"))})

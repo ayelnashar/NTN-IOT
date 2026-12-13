@@ -1,0 +1,67 @@
+PASS Orbital period at 550 km [min]  sim=95.5021 ref=95.6
+PASS Propagated range vs TR 38.811 slant-range formula, worst rel. error  sim=0.0 ref=0.0
+PASS Max |Doppler| at 868 MHz, 550 km [kHz] (<= analytic bound + Earth rotation)  sim=20.4355 ref=20.2289
+PASS 64 m2 array gain at 850 MHz, eff=1 [dBi]  sim=38.1059 ref=38.0
+PASS 223 m2 array gain at 850 MHz, eff=1 [dBi]  sim=43.5271 ref=43.0
+PASS LoRa SF7 time on air, 23 B PHY payload [ms]  sim=61.696 ref=61.7
+PASS LoRa SF8 time on air, 23 B PHY payload [ms]  sim=113.152 ref=113.2
+PASS LoRa SF9 time on air, 23 B PHY payload [ms]  sim=205.824 ref=205.8
+PASS LoRa SF10 time on air, 23 B PHY payload [ms]  sim=370.688 ref=370.7
+PASS LoRa SF11 time on air, 23 B PHY payload [ms]  sim=823.296 ref=823.3
+PASS LoRa SF12 time on air, 23 B PHY payload [ms]  sim=1482.752 ref=1482.8
+PASS LoRa SF12/125 kHz sensitivity, NF 6 dB [dBm]  sim=-137.0309 ref=-137.0
+PASS NB-IoT MCL implied by Eb/N0 and floor rate at 23 dBm, NF 3 dB [dB]  sim=164.0 ref=164.0
+PASS LTE-M MCL at the TR 36.888 anchor floor, 20 dBm / NF 5 dB, meets the 155.7 dB target [dB]  sim=160.5 ref=>= 155.7
+PASS LR-FHSS DR8 airtime, 33 B PHY payload [s]  sim=2.5313 ref=2.5313
+PASS Pattern energy (1/4pi) int G dOmega, d2d_array_223m2 [<= 1]  sim=0.92 ref=1.0
+PASS Pattern energy (1/4pi) int G dOmega, d2d_array_64m2 [<= 1]  sim=0.909 ref=1.0
+PASS Pattern energy (1/4pi) int G dOmega, smallsat_patch [<= 1]  sim=1.0 ref=1.0
+PASS Every RACH CE level: periodicity >= repetitions x preamble  sim=True ref=True
+PASS Walker rejects non-divisible satellites/planes  sim=True ref=True
+PASS Never-visible timeline reports the full window as a censored gap  sim=1000.0 ref=1000.0
+PASS LoRa MC success, no capture, G=0.05  sim=0.9051 ref=0.9048
+PASS LoRa MC success, no capture, G=0.2  sim=0.6725 ref=0.6703
+PASS LoRa MC success, no capture, G=0.5  sim=0.3709 ref=0.3679
+PASS LR-FHSS DR8 MC success, no capture, 5 pkt/s  sim=0.9996 ref=0.9991
+PASS LR-FHSS DR8 MC success, no capture, 20 pkt/s  sim=0.9583 ref=0.9608
+PASS LR-FHSS DR8 MC success, no capture, 60 pkt/s  sim=0.4985 ref=0.5024
+PASS NPRACH collision probability, 60 msg/s, 48 preambles, 1 attempt  sim=0.3297 ref=0.3305
+PASS NB-IoT link-level calibration reproduces anchor TBS1000/NRU10/Nrep32 [dB]  sim=-13.8 ref=-13.8
+PASS NB-IoT hardware calibration (beta 0.5): gain N_rep 1 -> 128 within measured 9.6-11.9 dB  sim=10.54 ref=9.6-11.9
+PASS LTE-M Eb/N0 implied by TR 36.888 anchor (56 b, 250 reps, 2 PRB, -27 dB) [dB]  sim=5.0605 ref=5.0
+PASS LR-FHSS packet-level vs closed form, no capture, 20 pkt/s  sim=0.9448 ref=0.9608
+PASS LR-FHSS packet-level vs closed form, no capture, 60 pkt/s  sim=0.4857 ref=0.5024
+PASS Event traffic: released + expired + never covered = generated (fraction)  sim=1.0 ref=1.0
+PASS M/G/1 waiting time: Pollaczek-Khinchine vs chronological FIFO simulation [s]  sim=0.4573 ref=0.4555
+PASS Angle mode is case-local: interp case unchanged after a nearest case is built [dB]  sim=33.3656 ref=33.3656
+PASS NB-IoT 200 B payload is segmented into 2 transport blocks (no silent fallback)  sim=2 ref=2
+PASS time_coverage with no link: max gap = window, censored  sim=86400.0 ref=86400.0
+PASS S.1528 rec. 1.2 main lobe at 2 psi_b uses exponent 1.5 [dB]  sim=-8.4853 ref=-8.4853
+PASS LR-FHSS packet enumeration vs element-level branch, 6 regimes (SNR 4-10 dB, fading, unequal powers): max |difference|  sim=0.0342 ref=<= 0.05 and <= 3 standard errors
+PASS Expired messages are discarded (counted) and not transmitted  sim=0.448 ref=> 0, no delivery
+PASS FIFO backlog: transmissions starting after deadline / after contact end (agri, LR-FHSS)  sim=(0, 0) ref=(0, 0)
+PASS Release profile conserves generated messages with FIFO backlog (ratio)  sim=1.0 ref=1.0
+PASS Beam hopping (duty 0.010): samples with negative remaining contact  sim=0 ref=0
+PASS NB-IoT 360-bit message at 60 dB-Hz: equal-resource tie broken by airtime [ms]  sim=2.0 ref=2.0
+PASS 200 B message: delivered samples with 2 TBs and at least one transmission per TB  sim=0 of 387 violate ref=0 violate
+PASS HARQ link failures: coherence 10 s >= coherence 1 ms  sim=(0.0135, 0.0) ref=first >= second
+PASS S.1528 back lobe, G_m 40 dBi, L_N -20 dB, z 1 [dBi]  sim=5.0 ref=5.0
+PASS Energy is averaged over every generated message  sim=generated ref=generated
+PASS Cheapest-first: admitted utilisation in the most loaded group (rho_admit 0.9)  sim=0.9 ref=0.9
+PASS Capacity CI procedure (10 replications x 12-step bisection): coverage on a known crossing  sim=0.947 ref=0.90-0.99
+PASS Executed device schedules (agri, LR-FHSS): FIFO order / device busy-time violations  sim=0 ref=0
+PASS Message generated at 208 s inside an allowed step starts at 208 s (wait 0)  sim=(208.0, True) ref=208.0 when allowed
+PASS Release-profile quadrature: normalised L1 difference, default vs doubled grid (agri, LR-FHSS)  sim=0.0121 ref=<= 0.02
+PASS Channel clock: weighted fading over [0.5, 2.0) s and [1.0, 2.0) s with 1 s blocks (1, 3, 5)  sim=(2.333333, 3.0) ref=(2.333333, 3.0)
+PASS Downlink anchor: NPDSCH TBS 680, 8 subframes, 128 repetitions reproduced (beta 0.5 and 1)  sim=(-14.7, -14.7) ref=(-14.7, -14.7)
+PASS Acknowledgement transmitter: no load -> served 1; one window = Erlang loss A/(1+A); duty budget holds  sim=(1.0, 0.6, 0.4, 0.1) ref=(1.0, 0.6, 0.4, '<= 0.1')
+PASS Acknowledgement calendar: non-overlapping busy intervals; busy fraction equals occupancy  sim=(True, 0.6016) ref=(True, 0.6)
+PASS Downlink C/I, reuse 3: 60-degree symmetry, positive at beam centre, equal-beamwidth case unchanged  sim=(10.983258, 10.983258, 10.17, 10.983258) ref=equal pair, > 0 dB
+PASS Joint LR-FHSS mask (review probe R5): only decodable header blanked -> lost; no transmissions -> kept  sim=(False, True) ref=(False, True)
+PASS Re-send escalation (review probe R3): repetitions capped at R_max, N_SF kept  sim=((2048, 2048), 2304) ref=data repetitions <= 2048
+PASS RAR batch: distinct preambles at lambda T = 48 over 48 preambles; PDU split of 30 RARs (NB-IoT)  sim=(30.34, [12, 12, 6]) ref=(30.34, [12, 12, 6])
+PASS Coverage-level chain: clean access in one attempt; undetectable level 0 moves up after 3 attempts  sim=(1.0, [1.0, 0.0, 0.0], 1.0, [3.0, 1.0, 0.0]) ref=(1.0, [1, 0, 0], 1.0, [3, 1, 0])
+PASS Ordering: confirmed <= confirmed-mode uplink <= uplink; carried downlink load within admission limit  sim=(0.47, 0.471, 0.009, 0.2607, 0.811) ref=monotone, rho_c <= 0.9
+PASS Downlink switched off reproduces v1.5.1 (OP-LB-NBIOT); unconfirmed LR-FHSS unchanged by the downlink  sim=(0.9856666666666667, 0.29733333333333334) ref=(0.9856666666666667, 0.29733333333333334)
+PASS LoRaWAN NbTrans=1 reproduces v1.9.1 confirmed delivery (CTRL-LRFHSS); three transmissions do not lower it  sim=(0.983, 0.99) ref=(0.983, '>= 0.983')
+PASS Event-level random-access reference reproduces TR 37.868 Table 6.4.1.1.1 (30 000 devices, both traffic models)  sim=(0.0023, 1.0, 0.462, 0.305, 3.43) ref=(0.0022, 1.0, 0.4776, 0.295, 3.49)

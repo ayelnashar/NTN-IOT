@@ -72,6 +72,7 @@ typedef struct {
     int trace;               /* per-step diagnostics */
     /* broad footprints: background devices spread over the footprint, probes at the site */
     int fp; const double *fp_cdf; double probe_q;
+    const double *lam_probe;       /* v2.1, broad footprints: site release rate at each step (counted probes) */
 } Cfg;
 
 typedef struct {
@@ -84,7 +85,10 @@ typedef struct {
     double unfinished, viol_fifo, viol_win, coll_exp, coll_obs;
     /* per-step traces (allocated by caller, n_steps each, may be NULL) */
     double *tr_arr, *tr_dl, *tr_late, *tr_ok, *tr_bar, *tr_w;
+    double *lat_hist;              /* weighted uplink latency of delivered messages, LH_N log bins (may be NULL) */
 } Out;
+#define LH_N 400
+static inline int lh_bin(double x) { if (x < 0.01) return 0; int b = (int)floor((log10(x) + 2.0) * 50.0) + 1; return b < LH_N ? b : LH_N - 1; }
 
 enum { C_OK, C_SNR, C_DOP, C_COLL, C_NOCOV, C_BLOCK, C_EXP, C_DL, C_ACQ };
 
@@ -214,7 +218,8 @@ static void finish(int id, int cause, int deliv, double lat, int conf) {
     if (m->counted) {
         double w = m->w;
         O->W += w; O->W_cause[cause] += w; O->W_e += w * m->e;
-        if (deliv) { O->W_del += w; O->W_lat += w * lat; if (lat <= C->deadline + 1e-9) O->W_ok += w; if (conf) O->W_conf += w; }
+        if (deliv) { O->W_del += w; O->W_lat += w * lat; if (lat <= C->deadline + 1e-9) O->W_ok += w; if (conf) O->W_conf += w;
+                     if (O->lat_hist) O->lat_hist[lh_bin(lat)] += w; }
         if (O->tr_ok && deliv && lat <= C->deadline + 1e-9) O->tr_ok[m->step] += w;
         if (C->r_acq[m->rec]) {                         /* by initial coverage level */
             int l0 = C->r_l0[m->rec];
@@ -504,8 +509,12 @@ static uint64_t msg_serial;
 static void do_step(int j, double t) {
     if (j + 1 < C->n_steps && (j + 1) * C->dt < C->t1) push((j + 1) * C->dt, E_STEP, j + 1, 0);
     double lam = C->lam1[j] * C->scale;
-    if (lam <= 0) return;
-    long n = poisson(&G, lam * C->dt);
+    /* broad footprints (v2.1): probes at the site's release rate, background at the smoothed footprint rate */
+    double lamp = C->fp ? C->lam_probe[j] * C->scale * C->probe_q : 0.0;
+    if (C->fp) lam *= 1.0 - C->probe_q;
+    if (lam <= 0 && lamp <= 0) return;
+    long n_pr = C->fp ? poisson(&G, lamp * C->dt) : 0;
+    long n = n_pr + poisson(&G, lam * C->dt);
     int nw = C->wait_off[j + 1] - C->wait_off[j];
     int b0 = C->ebin[j];
     for (long i = 0; i < n; i++) {
@@ -516,11 +525,11 @@ static void do_step(int j, double t) {
         double span = fmin(C->dt, C->cend[j] - C->pre_s - t);   /* schedules start only where sync and GNSS fit */
         if (span <= 0) span = C->dt;
         double ts = t + ur(&G) * span;
-        double wait = nw > 0 ? C->wait_val[C->wait_off[j] + ri(&m->rng, nw)] : 0.0;
+        int probe = C->fp ? i < n_pr : 1, b = b0;
+        double wait = (probe && nw > 0) ? C->wait_val[C->wait_off[j] + ri(&m->rng, nw)] : 0.0;
         m->gt = ts - wait; m->step = j; m->alive = 1;
-        int b = b0, probe = 1;
-        if (C->fp && ur(&G) >= C->probe_q) {          /* background device somewhere in the footprint */
-            double u = ur(&G); probe = 0; b = 0;
+        if (!probe) {                                    /* background device somewhere in the footprint */
+            double u = ur(&G); b = 0;
             while (b < C->n_bins - 1 && C->fp_cdf[b] < u) b++;
         }
         int nb = C->bin_off[b + 1] - C->bin_off[b];

@@ -6,7 +6,9 @@ import json
 import os
 
 MODULES = ["rng", "geometry", "antenna", "channel", "phy", "nbiot", "interference", "access", "energy", "downlink", "txn",
-           "economics", "presets", "engine", "analysis", "refsched", "report", "validate", "figures"]
+           "retx", "racdes", "economics", "presets", "engine", "analysis", "refsched", "report", "validate", "figures",
+           "cellsim", "lorasim", "lrref"]
+CSRC = ["cellsim.c", "lorasim.c"]
 
 
 def md(s):
@@ -20,7 +22,9 @@ def code(s, hidden=False):
 
 
 cells = [md("""
-# Operator 3GPP IoT-NTN vs IoT-only LoRaWAN NTN: LEO simulator (v1.9.1, frozen version used in the paper)
+# Operator 3GPP IoT-NTN vs IoT-only LoRaWAN NTN: LEO simulator (ntnsim v2.1.0, the version used in the paper)
+
+**Two parts.** A Monte Carlo model of geometry, links, coverage, interference and energy, and two chronological cell simulators in C (`ntnsim/csrc`, compiled on first use with gcc) that follow every message of a day through random access, the downlink, the LoRaWAN receiver and the acknowledgement transmitter. Every load-dependent result of the paper (delivery, latency, energy, capacity, sensitivities) comes from the chronological simulators; the Monte Carlo model supplies their links and the link-level results.
 
 **What it compares.** The same IoT scenarios served by hypothetical architectures representing two business models (infrastructure scale, spectrum and technology are confounded in the main stacks; the control stacks and sensitivity analysis separate them):
 
@@ -40,10 +44,12 @@ Run the cells top to bottom. The first cell writes the `ntnsim` package (pure Py
 src = ""
 for m in MODULES:
     src += f"%%writefile ntnsim/{m}.py\n" if False else ""
-cells.append(code("import os\nos.makedirs('ntnsim', exist_ok=True)\nopen('ntnsim/__init__.py','w').close()\nprint('package folder ready')"))
+cells.append(code("import os\nos.makedirs('ntnsim/csrc', exist_ok=True)\nopen('ntnsim/__init__.py','w').close()\nprint('package folder ready')"))
 for m in MODULES:
     body = open(os.path.join("ntnsim", m + ".py")).read()
     cells.append(code(f"%%writefile ntnsim/{m}.py\n" + body, hidden=True))
+for c_ in CSRC:
+    cells.append(code(f"%%writefile ntnsim/csrc/{c_}\n" + open(os.path.join("ntnsim", "csrc", c_)).read(), hidden=True))
 
 cells += [
     md("## 1. Validation against independent references"),
@@ -54,30 +60,25 @@ v = pd.DataFrame(validate.run(log=lambda *a: None))
 print(f"{v.passed.sum()} of {len(v)} checks pass")
 v
 """),
-    md("## 2. One case: pick a stack and scenario, change any assumption"),
+    md("## 2. One case: one simulated day of one satellite cell, change any assumption"),
     code("""
 #@title Case configuration { run: "auto" }
-stack = "IO-ISM-LRFHSS" #@param ["OP-LB-NBIOT","OP-LB-LTEM","OP-MSS-NBIOT","IO-ISM-LRFHSS","IO-ISM-LORA-SF10","IO-ISM-LORA-SF12","IO-SBAND-LRFHSS","IO-SBAND-LRFHSS-HP","CTRL-NBIOT","CTRL-LRFHSS","CTRL-LORA-SF12","CTRL-SS-NBIOT","CTRL-SS-LRFHSS","CTRL-SS-LORA-SF12"]
+stack = "CTRL-NBIOT" #@param ["OP-LB-NBIOT","OP-LB-LTEM","OP-MSS-NBIOT","IO-ISM-LRFHSS","IO-ISM-LORA-SF10","IO-ISM-LORA-SF12","IO-SBAND-LRFHSS","IO-SBAND-LRFHSS-HP","CTRL-NBIOT","CTRL-LRFHSS","CTRL-LORA-SF12","CTRL-SS-NBIOT","CTRL-SS-LRFHSS","CTRL-SS-LORA-SF12"]
 scenario = "utility_wells" #@param ["utility_wells","agri_water","logistics","disaster_urban"]
+load_scale = 1.0 #@param {type:"number"}
+seed = 20261122 #@param {type:"integer"}
+access_barring = "ac" #@param ["ac","none"]
+lorawan_confirmed = False #@param {type:"boolean"}
+lorawan_nbtrans = 1 #@param {type:"integer"}
+duty_rule = "hour" #@param ["hour","offtime"]
 satellite = "(preset)" #@param ["(preset)","smallsat_patch","smallsat_deployable","d2d_array_64m2","d2d_array_223m2"]
 constellation = "(preset)" #@param ["(preset)","iot_sparse","iot_dense","mss_mid","d2d_60","d2d_120"]
-device_tx_dbm = -1 #@param {type:"slider", min:-1, max:23, step:1}
+device_tx_dbm = -1 #@param {type:"slider", min:-1, max:27, step:1}
 ism_activity = "(preset)" #@param ["(preset)","off","low","medium","high"]
 tn_coexistence = "(preset)" #@param ["(preset)","dedicated","cochannel"]
+tx_policy = "(preset)" #@param ["(preset)","first_visible","elev_threshold","best_in_pass"]
 pol_loss_db = 3.0 #@param {type:"slider", min:0, max:3, step:0.5}
-tx_policy = "elev_threshold" #@param ["first_visible","elev_threshold","best_in_pass"]
-tx_min_elev_deg = 30 #@param {type:"slider", min:10, max:60, step:5}
-sidelobe_model = "airy" #@param ["airy","s1528"]
-serving = "sticky" #@param ["sticky","best"]
-traffic_model = "event" #@param ["event","fluid"]
-nbiot_model = "tables" #@param ["tables","continuous"]
 nbiot_calibration = "hardware" #@param ["hardware","link_level"]
-nbiot_objective = "resource" #@param ["resource","airtime"]
-lrfhss_model = "packet" #@param ["packet","marginal"]
-angle_mode = "interp" #@param ["interp","nearest"]
-beams_per_sat = 0 #@param {type:"integer"}
-load_scale = 1.0 #@param {type:"number"}
-n_mc = 3000 #@param {type:"integer"}
 
 so = {}
 if satellite != "(preset)": so["sat"] = satellite
@@ -85,23 +86,21 @@ if constellation != "(preset)": so["const"] = constellation
 if device_tx_dbm >= 0: so["ptx_dbm"] = float(device_tx_dbm)
 if ism_activity != "(preset)": so["ism"] = ism_activity
 if tn_coexistence != "(preset)": so["coexistence"] = tn_coexistence
-go = dict(pol_loss_db=pol_loss_db, tx_min_elev_deg=tx_min_elev_deg, n_mc=n_mc,
-          sidelobe_model=sidelobe_model, serving=serving, traffic_model=traffic_model, nbiot_model=nbiot_model,
-          nbiot_calibration=nbiot_calibration, nbiot_objective=nbiot_objective, lrfhss_model=lrfhss_model,
-          angle_mode=angle_mode)
-so["tx_policy"] = tx_policy
-if beams_per_sat > 0: so["beams_per_sat"] = beams_per_sat
-sco = dict(load_scale=load_scale)
-
-from ntnsim import engine, analysis as AN
-r = engine.run_case(stack, scenario, stack_over=so, scen_over=sco, g_over=go)
-keys = ["label","f_mhz","payload","delivery_basis","pdr","pdr_ci95","pdr_deadline","pdr_deadline_ci95",
-        "latency_p50_s","latency_p95_s","energy_per_msg_j","energy_per_on_time_j","battery_years","battery_limited_by",
-        "devices_in_cell_at_45","noise_rise_db_at_45","mean_tx_elev_deg","median_cn0_dbhz"]
-display(pd.Series({k: r[k] for k in keys}, name=stack).to_frame())
-print("Loss causes:", {k: round(v,3) for k,v in r["causes"].items() if v})
-print("Coverage:", {k: round(v,3) for k,v in r["coverage"].items()})
-print("Antenna:", r["antenna"])
+if tx_policy != "(preset)": so["tx_policy"] = tx_policy
+go = dict(pol_loss_db=pol_loss_db, nbiot_calibration=nbiot_calibration)
+sco = {}
+import pandas as pd
+from ntnsim import engine, analysis as AN, cellsim as CS, lorasim as LS
+tech = engine.Case(stack, scenario).tech
+if tech in ("NBIOT", "LTEM"):
+    r = CS.run(stack, scenario, load_scale, seed=seed, stack_over=so or None, g_over=go, barring=access_barring)
+else:
+    r = LS.run(stack, scenario, load_scale, seed=seed, stack_over=so or None, g_over=go, confirmed=lorawan_confirmed,
+               nbtrans=lorawan_nbtrans, duty_mode=duty_rule)
+keys = ["devices_in_cell_at_45", "devices_per_km2", "pdr_deadline", "pdr", "pdr_deadline_confirmed", "latency_p50_s",
+        "latency_p95_s", "energy_per_msg_j", "n_counted", "expired_frac"]
+display(pd.Series({k: r.get(k) for k in keys}, name=stack).to_frame())
+print("Loss causes:", {k: round(v, 3) for k, v in r["causes"].items() if v})
 """),
     code("""
 #@title Itemised link budget at one elevation
@@ -112,19 +111,24 @@ print(f"MAPL {lb['mapl_db']:.1f} dB   MCL {lb['mcl_db']:.1f} dB   margin {lb['ma
 print(AN.cell_radius(stack, scenario, stack_over=so, scen_over=sco, g_over=go))
 print(AN.time_coverage(stack, scenario, stack_over=so, scen_over=sco, g_over=go))
 """),
-    md("## 3. All stacks, one scenario"),
+    md("## 3. All stacks, one scenario (chronological simulation, one seed)"),
     code("""
 #@title Comparison table
 scenario_cmp = "utility_wells" #@param ["utility_wells","agri_water","logistics","disaster_urban"]
 from ntnsim import report
 rows = []
 for s in report.ALL:
-    r = engine.run_case(s, scenario_cmp, g_over=dict(n_mc=1500))
+    c = engine.Case(s, scenario_cmp)
+    if c.tech in ("NBIOT", "LTEM"):
+        r = CS.run(s, scenario_cmp, 1.0, seed=20261122)
+        conf = r["pdr_deadline_confirmed"]
+    else:
+        r = LS.run(s, scenario_cmp, 1.0, seed=20261122)
+        conf = LS.run(s, scenario_cmp, 1.0, seed=20261122, confirmed=True)["pdr_deadline_confirmed"]
     cr = AN.cell_radius(s, scenario_cmp)
-    rows.append(dict(stack=s, model=r["model"], f_MHz=r["f_mhz"], coverage=r["coverage"]["coverage_fraction"],
-                     cell_radius_km=cr["cell_radius_km"], devices_in_cell=r["devices_in_cell_at_45"],
-                     pdr_deadline=r["pdr_deadline"], latency_p50_s=r["latency_p50_s"],
-                     energy_J=r["energy_per_msg_j"], battery_y=r["battery_years"], noise_rise_dB=r["noise_rise_db_at_45"]))
+    rows.append(dict(stack=s, f_MHz=c.f / 1e6, coverage=c.cov["coverage_fraction"], cell_radius_km=cr["cell_radius_km"],
+                     devices_in_cell=r["devices_in_cell_at_45"], pdr_deadline=r["pdr_deadline"], confirmed=conf,
+                     latency_p50_s=r["latency_p50_s"], energy_J=r["energy_per_msg_j"]))
 pd.DataFrame(rows).round(3)
 """),
     md("## 4. Full batch run\nRuns every comparison dimension for every stack and scenario (n_mc = 3000). Service capacity in the reference scenario uses 10 independent replications of the whole estimation (mean and Student-t 95 % interval, on-time re-estimated at that load, monotonicity check); other scenarios use 3 replications (min-max only). The technology x policy matrix uses 10 replications with seed-paired ratios, and the chronological reference scheduler is compared with the engine queue. A full recomputation takes about 3.5 hours of processor time and about 3 GB of memory, with checkpoints in out/ckpt so an interrupted run resumes. By default (`use_frozen = True`) the notebook loads the frozen paper results produced by this exact code; set it to False to recompute. Set `quick=True` for a smoke run of about 4 minutes (capacity in the reference scenario only, one seed, n_mc = 800; the sensitivity, policy-matrix and downlink extras are skipped)."),
@@ -133,14 +137,14 @@ quick = False #@param {type:"boolean"}
 use_frozen = True #@param {type:"boolean"}
 import time, os, json, shutil
 t0 = time.time()
-if use_frozen and os.path.exists("frozen/results.json"):
+if use_frozen and os.path.exists("frozen/results_v2.json"):
     # paper version: load the frozen batch results produced by exactly this code (run_v15.py);
     # set use_frozen = False to recompute everything (about 2 hours, about 3 GB memory)
     os.makedirs("out", exist_ok=True)
-    shutil.copy("frozen/results.json", "out/results.json")
+    shutil.copy("frozen/results_v2.json", "out/results.json")       # v2.1.0: chronological entries merged
     R = json.load(open("out/results.json"))
     report._csv(R, "out")
-    print("loaded frozen results, model version", R["scenario_matrix"]["utility_wells"]["OP-LB-NBIOT"]["model_version"])
+    print("loaded frozen results:", R["meta"].get("merged"))
 else:
     report.CKPT_DIR = "out/ckpt"
     R = report.run_all(out_dir="out", cache_dir="out/cache", n_mc=800 if quick else 3000, quick=quick,
@@ -169,8 +173,8 @@ def mat(key, fmt=None):
     df = pd.DataFrame({sc: {s: SM[sc][s][key] for s in SM[sc]} for sc in scens})
     return df
 print("Uplink reception within deadline (fraction)"); display(mat("pdr_deadline").round(3))
-print("95 % Wilson interval, on-time fraction")
-display(pd.DataFrame({sc: {s: "[%.3f, %.3f]" % tuple(SM[sc][s]["pdr_deadline_ci95"]) for s in SM[sc]} for sc in scens}))
+print("95 % interval of the on-time fraction (Student-t over the three seeds of the chronological simulation)")
+display(pd.DataFrame({sc: {s: ("[%.3f, %.3f]" % tuple(SM[sc][s]["pdr_deadline_ci95"])) if SM[sc][s].get("pdr_deadline_ci95") and None not in SM[sc][s]["pdr_deadline_ci95"] else "" for s in SM[sc]} for sc in scens}))
 print("Uplink reception at any time (fraction)"); display(mat("pdr").round(3))
 print("Median latency (s)"); display(mat("latency_p50_s").round(0))
 print("95th percentile latency (s)"); display(mat("latency_p95_s").round(0))
@@ -234,7 +238,7 @@ rows = []
 for s, lst in R["goodput"].items():
     for g in lst:
         rows.append(dict(stack=s, devices_per_cell=g["devices_per_cell"], pdr=g["pdr"],
-                         goodput_bps=g["goodput_bps"], contention_loss=g["contention_loss"]))
+                         goodput_bps=g["goodput_bps"], contention_loss=g.get("contention_loss")))
 gp = pd.DataFrame(rows)
 display(gp.pivot_table(index="devices_per_cell", columns="stack", values="pdr").round(3))
 """),

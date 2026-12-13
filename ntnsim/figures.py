@@ -233,8 +233,14 @@ def make_all(results_path="out/results.json", out="out/figs"):
     # 12 latency CDF -----------------------------------------------------------------------------
     fig, ax = plt.subplots(figsize=(6.2, 3.6))
     for s in MAIN:
-        lat = sorted(x for x in R["scenario_matrix"]["utility_wells"][s]["latencies"] if x is not None)
-        n = len(R["scenario_matrix"]["utility_wells"][s]["latencies"])
+        e_ = R["scenario_matrix"]["utility_wells"][s]
+        if e_.get("latency_cdf"):                      # v2.1: histogram of the chronological simulation
+            xy = [(x, y) for x, y in zip(e_["latency_cdf"]["edges_s"], e_["latency_cdf"]["delivered_fraction"]) if y > 0]
+            if xy:
+                ax.step([x / 60 for x, _ in xy], [y for _, y in xy], color=COL[s], ls=_ls(s), where="post", label=SHORT[s])
+            continue
+        lat = sorted(x for x in e_["latencies"] if x is not None)
+        n = len(e_["latencies"])
         if lat:
             ax.step([x / 60 for x in lat], [(i + 1) / n for i in range(len(lat))], color=COL[s], ls=_ls(s), where="post", label=SHORT[s])
     ax.set_xscale("log"); ax.set_xlabel("Latency from generation to delivery (min, log)")

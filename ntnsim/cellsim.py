@@ -86,7 +86,7 @@ class Cfg(ctypes.Structure):
                 ("ul_hi", ctypes.c_double), ("bar_retry_s", ctypes.c_double), ("coll_hi", ctypes.c_double),
                 ("coll_lo", ctypes.c_double), ("bar_restrict", ctypes.c_int),
                 ("scale", ctypes.c_double), ("seed", ctypes.c_uint64), ("trace", ctypes.c_int),
-                ("fp", ctypes.c_int), ("fp_cdf", DP), ("probe_q", ctypes.c_double)]
+                ("fp", ctypes.c_int), ("fp_cdf", DP), ("probe_q", ctypes.c_double), ("lam_probe", DP)]
 
 
 class Out(ctypes.Structure):
@@ -99,7 +99,34 @@ class Out(ctypes.Structure):
                                                "n_fin")] + \
                [("bar_mean", ctypes.c_double * NL), ("t_ctrl", ctypes.c_double)] + \
                [(n, ctypes.c_double) for n in ("unfinished", "viol_fifo", "viol_win", "coll_exp", "coll_obs")] + \
-               [(n, DP) for n in ("tr_arr", "tr_dl", "tr_late", "tr_ok", "tr_bar", "tr_w")]
+               [(n, DP) for n in ("tr_arr", "tr_dl", "tr_late", "tr_ok", "tr_bar", "tr_w")] + [("lat_hist", DP)]
+
+LH_N = 400
+
+
+def lat_edges():
+    """Upper edges (s) of the latency histogram bins of both chronological simulators."""
+    return [0.01] + [10 ** ((b) / 50.0 - 2.0) for b in range(1, LH_N)]
+
+
+def lat_summary(hist, scale_):
+    """Fractions of all messages delivered within x (CDF points) and percentiles of the delivered latency."""
+    tot = sum(hist)
+    e = lat_edges()
+    cdf, c = [], 0.0
+    for i, x in enumerate(hist):
+        c += x
+        cdf.append(c * scale_)
+    def pct(q):
+        if not tot:
+            return None
+        c = 0.0
+        for i, x in enumerate(hist):
+            c += x
+            if c >= q * tot:
+                return e[i]
+        return e[-1]
+    return dict(edges=e, cdf=cdf, p50=pct(0.5), p95=pct(0.95))
 
 
 def _arr(vals, typ=ctypes.c_double):
@@ -190,9 +217,10 @@ def link_library(case, n_per_bin=1600, seed=None):
     if path:
         import pickle
         os.makedirs(cdir, exist_ok=True)
-        with open(path + ".tmp", "wb") as fh:
+        tmp = "%s.%d.tmp" % (path, os.getpid())         # per-process temporary name: parallel runs may build the same library
+        with open(tmp, "wb") as fh:
             pickle.dump(bins, fh)
-        os.replace(path + ".tmp", path)
+        os.replace(tmp, path)
     return bins
 
 
@@ -212,7 +240,9 @@ def timeline_inputs(case):
             if lo <= gt < hi:
                 cnt[stt] += 1
     tot = max(1, sum(cnt.values()))
-    lam1, rtt, fdr, cend, wgt, ebin = [], [], [], [], [], []
+    lam1, rtt, fdr, cend, wgt, ebin, lamp = [], [], [], [], [], [], []
+    broad = case.ant.kind != "multibeam"
+    prof = case.profile() if case.g["traffic_model"] == "event" else None
     for j in range(n):
         el = tl["el"][j]
         vis = tl["vis"][j]
@@ -220,20 +250,39 @@ def timeline_inputs(case):
         fdr.append(-case.f * tl["rra"][j] / 299792.458 if vis else 0.0)
         cend.append((tl["pass_end"][j] + 1) * dt if vis else j * dt)
         ebin.append(min(80, max(0, int(round(el)) - 10)) if vis else 0)
-        if vis and waits[j]:
+        if broad and vis:
+            # v2.1: the footprint's devices transmit at the smoothed rate at every visible step; the counted
+            # probes at the reference site follow its own release profile m_j
             nd = case.devices_in_cell(el)[0]
             lam1.append(case.msg_rate(el, j))
+            lamp.append(lam1[-1] * prof["m"][j] / prof["m_bar"] if prof and prof["m_bar"] > 0 else lam1[-1])
+            wgt.append(1.0 / nd if nd > 0 else 0.0)
+        elif vis and waits[j]:
+            nd = case.devices_in_cell(el)[0]
+            lam1.append(case.msg_rate(el, j)); lamp.append(lam1[-1])
             wgt.append(1.0 / nd if nd > 0 else 0.0)
         else:
-            lam1.append(0.0); wgt.append(0.0)
+            lam1.append(0.0); wgt.append(0.0); lamp.append(0.0)
     woff, wval = [0], []
     for j in range(n):
         wval.extend(waits[j]); woff.append(len(wval))
-    return dict(n=n, dt=dt, lam1=lam1, rtt=rtt, fdr=fdr, cend=cend, wgt=wgt, ebin=ebin, woff=woff, wval=wval,
+    return dict(n=n, dt=dt, lam1=lam1, lamp=lamp, rtt=rtt, fdr=fdr, cend=cend, wgt=wgt, ebin=ebin, woff=woff, wval=wval,
                 lo=lo, hi=hi, f_ok=cnt["ok"] / tot, f_exp=cnt["expired"] / tot, f_lost=cnt["lost"] / tot)
 
 
 _TLI = {}
+
+
+def site_share(case, probe_q=None):
+    """v2.1: share of a broad footprint's devices at the reference site. They are the counted probes and follow
+    the site's own release profile; the other devices of the footprint, whose contacts start at other times,
+    transmit at the smoothed rate. probe_q overrides the share (validation uses 1)."""
+    if probe_q is not None:
+        return probe_q
+    sc = case.sc
+    a = case.cell_area(45.0)
+    loc = sc["local_density_km2"] * min(sc["local_area_km2"], a)
+    return loc / (loc + sc["background_density_km2"] * a)
 
 
 def footprint_cdf(case, n=20000, seed=97):
@@ -257,7 +306,7 @@ def footprint_cdf(case, n=20000, seed=97):
 def run(stack, scen, scale, seed=None, stack_over=None, scen_over=None, g_over=None, cache_dir=None,
         n_per_bin=1600, barring="ac", bar_T=5.12, bar_hi=0.9, bar_lo=0.6, late_hi=0.05, ul_hi=0.9,
         bar_retry_s=16.0, coll_hi=0.6, coll_lo=0.45, bar_restrict=True, warm_s=3600.0, trace=False, lib_seed=None,
-        probe_q=0.1):
+        probe_q=None):
     """One chronological run at `scale` x the scenario's density. barring: 'none' or 'ac'."""
     so = dict(scen_over or {}, load_scale=1.0)
     go = dict(g_over or {})
@@ -334,12 +383,13 @@ def run(stack, scen, scale, seed=None, stack_over=None, scen_over=None, g_over=N
     cfg.coll_hi, cfg.coll_lo = coll_hi, coll_lo
     cfg.scale, cfg.seed, cfg.trace = scale, g["seed"], int(trace)
     if case.ant.kind != "multibeam":                    # broad footprint: background devices over the footprint
-        cfg.fp, cfg.fp_cdf, cfg.probe_q = 1, K(footprint_cdf(case)), probe_q
+        cfg.fp, cfg.fp_cdf, cfg.probe_q, cfg.lam_probe = 1, K(footprint_cdf(case)), site_share(case, probe_q), K(T["lamp"])
     out = Out()
     tr = {}
     if trace:
         for nme in ("tr_arr", "tr_dl", "tr_late", "tr_ok", "tr_bar", "tr_w"):
             a = (ctypes.c_double * T["n"])(); tr[nme] = a; setattr(out, nme, ctypes.cast(a, DP))
+    lh = (ctypes.c_double * LH_N)(); out.lat_hist = ctypes.cast(lh, DP)
     _lib().cellsim_run(ctypes.byref(cfg), ctypes.byref(out))
     W = out.W or 1.0
     f_ok = T["f_ok"]
@@ -351,8 +401,9 @@ def run(stack, scen, scale, seed=None, stack_over=None, scen_over=None, g_over=N
                pdr_deadline=f_ok * out.W_ok / W, pdr=f_ok * out.W_del / W,
                pdr_deadline_confirmed=f_ok * out.W_conf / W,
                latency_mean_s=(out.W_lat / out.W_del) if out.W_del else None,
-               energy_per_msg_j=v * out.W_e / W,
-               causes={k: f_ok * out.W_cause[i] / W for i, k in enumerate(CAUSES)},
+               energy_per_msg_j=f_ok * v * out.W_e / W,
+               causes={k: f_ok * out.W_cause[i] / W + (T["f_exp"] if k == "expired" else T["f_lost"] if k == "no_coverage" else 0.0)
+                        for i, k in enumerate(CAUSES)},
                by_level={str(l): dict(share=f_ok * out.W_lvl[l] / W, on_time=(out.W_lvl_ok[l] / out.W_lvl[l]) if out.W_lvl[l] else None,
                                       blocked=(out.W_lvl_blk[l] / out.W_lvl[l]) if out.W_lvl[l] else None) for l in range(L)},
                lost_frac=T["f_lost"], expired_frac=T["f_exp"],
@@ -366,7 +417,10 @@ def run(stack, scen, scale, seed=None, stack_over=None, scen_over=None, g_over=N
                dl_jobs=out.dl_jobs, fifo_inversions=out.inversions, grants=out.n_grant, grant_tx=out.n_grant_tx,
                final_tx=out.n_fin, unfinished=out.unfinished, fifo_violations=out.viol_fifo,
                window_violations=out.viol_win, preamble_collided_expected=out.coll_exp,
-               preamble_collided_observed=out.coll_obs, sim_s=cfg.t1 - cfg.t0)
+               preamble_collided_observed=out.coll_obs, sim_s=cfg.t1 - cfg.t0,
+               lat_hist=[f_ok * x / W for x in lh])
+    ls = lat_summary(list(lh), 1.0)
+    res.update(latency_p50_s=ls["p50"], latency_p95_s=ls["p95"])
     if trace:
         res["trace"] = {k: list(a) for k, a in tr.items()}
     return res

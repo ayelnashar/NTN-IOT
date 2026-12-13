@@ -1,5 +1,37 @@
 # Changelog
 
+## v2.1.0 (paper version 19): one chronological model for every load-dependent result
+
+Release 2.0.0 left the small-satellite stacks, the ISM and S-band stacks and the LoRa stacks on the Monte Carlo model, because the chronological LoRaWAN simulator had no duty-cycle limit. Release 2.1.0 moves them all: every delivery, latency, energy, capacity, goodput, sensitivity, downlink case, retransmission case and orbital-phase value in `frozen/results_v2.json` now comes from `cellsim` or `lorasim` (`source = "chronological v2.1"`, or `"chronological v2.0"` for the array runs that did not change). The Monte Carlo model still supplies links, coverage, cell sizes and noise rise. The old Monte Carlo sensitivity values are kept as `sensitivity_monte_carlo_v191`.
+
+* **lorasim**: classic LoRa (CSS) as one element over the uplink channels; duty-cycle budget of the acknowledgement transmitter as a rolling one-hour on-time per sub-band (EU 2019/1345 definition), or the LoRaMac off-time T(1/d - 1) as a sensitivity (`duty_mode="offtime"`); packets of other networks in the band as real, uncounted transmissions (`other_o`); blind copies as separate transmissions spaced by airtime plus gap; latency histogram (400 log bins).
+* **Broad footprints** (cellsim and lorasim): the devices of the reference site follow the site release profile and are the counted messages, with share rho_loc min(A_loc, A_c) / N_c of the cell; the other devices transmit at the contact-averaged rate with elevations drawn from the footprint. The MC rates of the ISM stacks already included copies and other networks, so the driver divides them out.
+* **Outputs**: expired and lost messages in the causes; energy per message times the fraction of messages that reach a transmission; latency p50/p95 and CDF from the chronological runs.
+* **Checks** (`scripts/validate_chrono.py`, 36, all pass): the LR-FHSS receiver against an independent brute-force receiver (`ntnsim/lrref.py`) for 2.53 s and 4.07 s packets, LoRa against pure ALOHA, the hourly duty budget and the off-time rule, other-network and copy counts, light-load agreement with the Monte Carlo model on every small-satellite stack (delivery and latency CDF). Monte Carlo model: 67/67.
+* **Runs**: `scripts/chrono_v21_runs.py` (880 runs, `frozen/chrono_runs_v21/runs_v21.jsonl`), `scripts/chrono_summary_v21.py` (`frozen/chrono_v21.json`), `scripts/merge_results_v2.py`.
+
+### Errors in v2.0.0 found and corrected
+
+1. The lorasim receiver dropped interferers that had ended more than 3 s before the end of the packet under test. Packets longer than 3 s (the 50-byte disaster packets, 4.07 s) therefore saw too little interference. CTRL-LRFHSS disaster delivery was 57.3 % in v2.0.0 and is 46.9 %. The v2.0.0 check compared the receiver only with the closed form and only for 2.53 s packets, so it did not catch this; the new brute-force check does.
+2. On broad small-satellite footprints the counted messages followed the contact-averaged release profile instead of the site profile. OP-MSS-NBIOT utility-wells delivery was 75.0 % and is 66.6 %; CTRL-SS-NBIOT was 87.1 % and is 82.7 %.
+3. Half-duplex blanking looked up the acknowledgement calendar at a - rtt instead of a + rtt (about 20 ms). It affects only confirmed runs of the ISM stacks; ISM LR-FHSS confirmed delivery changes in the fourth decimal.
+
+### v2.1.0 headline values
+
+| Stack (utility wells, scenario load) | Uplink | Confirmed | Disaster uplink |
+|---|---|---|---|
+| OP-LB-NBIOT | 98.2 % | 98.0 % | 26.7 % |
+| OP-MSS-NBIOT | 66.6 % | 66.5 % | 0.4 % |
+| IO-ISM-LRFHSS | 28.8 % | 1.6 % | 0.0 % |
+| IO-SBAND-LRFHSS-HP | 86.6 % | 57.9 % | 8.2 % |
+| CTRL-NBIOT | 98.1 % | 97.9 % | 27.5 % |
+| CTRL-LRFHSS | 99.7 % | 97.8 % | 46.9 % |
+| CTRL-LORA-SF12 | 75.8 % | 74.7 % | 0.0 % |
+| CTRL-SS-NBIOT | 82.7 % | 82.5 % | 2.8 % |
+| CTRL-SS-LRFHSS | 85.0 % | 79.9 % | 11.0 % |
+
+Contention capacity (devices/km², <= 10 % collision and blocking): OP-MSS-NBIOT 0.0012, CTRL-SS-NBIOT 0.0040, CTRL-SS-LRFHSS 0.0060, IO-ISM-LRFHSS 0.0014, IO-SBAND-LRFHSS-HP 0.0055. Service capacity of every stack without an array remains 0. Array capacities are unchanged from v2.0.0.
+
 ## v2.0.0 (paper version 18): chronological cell simulators
 
 Every load-dependent result now comes from two chronological simulators of the beam cell that serves the reference site, written in C (`ntnsim/csrc/cellsim.c`, `ntnsim/csrc/lorasim.c`) and driven from Python (`ntnsim/cellsim.py`, `ntnsim/lorasim.py`). One run covers the 24 h arrival window plus a 1 h warm-up; every message of the day is simulated (about 2.4 million at the NB-IoT control capacity).

@@ -1,10 +1,10 @@
-# ntnsim v2.0.0: Operator 3GPP IoT-NTN vs IoT-only LoRaWAN NTN over LEO
+# ntnsim v2.1.0: Operator 3GPP IoT-NTN vs IoT-only LoRaWAN NTN over LEO
 
 Code and frozen results for the paper
 
 > A. Elnashar, "Operator-Led 3GPP IoT-NTN Versus IoT-Only LoRaWAN Direct-to-Satellite Networks: A LEO Simulation Study," submitted to *IEEE Open Journal of the Communications Society*, 2026.
 
-Every number, table and figure in the paper comes from `frozen/results_v2.json`: the Monte Carlo results of release 1.9.1 (`frozen/results.json`) with every entry that the chronological cell simulators of release 2.0.0 cover replaced and marked (`source = "chronological v2.0"`). `frozen/MANIFEST.json` gives, for every result file, the generating commit, stacks, scenarios, seeds, overrides and checks; `frozen/chrono_runs/` holds every chronological run. All presets are illustrative system classes, not any operator's deployment, and no measured network data is used.
+Every number, table and figure in the paper comes from `frozen/results_v2.json`: the Monte Carlo results of release 1.9.1 (`frozen/results.json`) with every load-dependent entry replaced by the chronological cell simulators of releases 2.0.0 and 2.1.0 and marked (`source = "chronological v2.0"` or `"chronological v2.1"`). `frozen/MANIFEST.json` gives, for every result file, the generating commit, stacks, scenarios, seeds, overrides and checks; `frozen/chrono_runs/` and `frozen/chrono_runs_v21/` hold every chronological run. All presets are illustrative system classes, not any operator's deployment, and no measured network data is used.
 
 ## Repository layout
 
@@ -12,14 +12,31 @@ Every number, table and figure in the paper comes from `frozen/results_v2.json`:
 |---|---|
 | `ntnsim/` | Simulator package: Monte Carlo model (standard library only) and the chronological cell simulators (`csrc/cellsim.c`, `csrc/lorasim.c`, compiled with gcc on first use; drivers `cellsim.py`, `lorasim.py`) |
 | `NTN_IoT_Operator_vs_LoRaWAN_Simulator.ipynb` | Self-contained Colab notebook, executed on the frozen results |
-| `frozen/` | `results_v2.json` (paper), `results.json` (v1.9.1 Monte Carlo), `chrono_v2.json` (chronological summary), `chrono_runs/`, `MANIFEST.json`, figures |
+| `frozen/` | `results_v2.json` (paper), `results.json` (v1.9.1 Monte Carlo), `chrono_v2.json` and `chrono_v21.json` (chronological summaries), `chrono_runs/`, `chrono_runs_v21/`, `MANIFEST.json`, figures |
 | `scripts/cellsim_curve.py`, `scripts/lorasim_curve.py` | Delivery-versus-load curves of the chronological simulators |
 | `scripts/chrono_scenario_load.py`, `scripts/chrono_summary.py`, `scripts/chrono_capacity.py` | Scenario-load runs, summary and capacity estimation |
-| `scripts/validate_chrono.py` | 21 checks of the chronological simulators |
+| `scripts/chrono_v21_runs.py`, `scripts/chrono_summary_v21.py`, `scripts/merge_results_v2.py` | v2.1 runs of every stack, summary and merge into `results_v2.json` |
+| `scripts/validate_chrono.py`, `ntnsim/lrref.py` | 36 checks of the chronological simulators; independent brute-force LR-FHSS receiver |
 | `scripts/run_batch.py` | Recomputes the Monte Carlo results (about 3.5 h of processor time) |
 | `CHANGELOG.md` | Model history and stated limitations |
 
-## Headline results (v2.0.0, chronological simulators)
+## Headline results (chronological simulators)
+
+Delivery at the scenario load (v2.1.0):
+
+| Stack (utility wells, scenario load) | Uplink | Confirmed | Disaster uplink |
+|---|---|---|---|
+| OP-LB-NBIOT | 98.2 % | 98.0 % | 26.7 % |
+| OP-MSS-NBIOT | 66.6 % | 66.5 % | 0.4 % |
+| IO-ISM-LRFHSS | 28.8 % | 1.6 % | 0.0 % |
+| IO-SBAND-LRFHSS-HP | 86.6 % | 57.9 % | 8.2 % |
+| CTRL-NBIOT | 98.1 % | 97.9 % | 27.5 % |
+| CTRL-LRFHSS | 99.7 % | 97.8 % | 46.9 % |
+| CTRL-LORA-SF12 | 75.8 % | 74.7 % | 0.0 % |
+| CTRL-SS-NBIOT | 82.7 % | 82.5 % | 2.8 % |
+| CTRL-SS-LRFHSS | 85.0 % | 79.9 % | 11.0 % |
+
+Capacity on the large array (v2.0.0, unchanged in v2.1.0):
 
 | Quantity (utility wells, first visibility, devices/km²) | v2.0.0 |
 |---|---|
@@ -65,11 +82,11 @@ The downlink is modelled for every stack (`ntnsim/downlink.py`, `ntnsim/txn.py`)
 ```
 pip install -r requirements.txt
 python3 -c "from ntnsim import validate; validate.run()"     # 67 checks (Monte Carlo model)
-PYTHONPATH=. python3 scripts/validate_chrono.py out.json        # 21 checks (chronological simulators)
+PYTHONPATH=. python3 scripts/validate_chrono.py out.json        # 36 checks (chronological simulators)
 python3 scripts/run_batch.py                                 # full recomputation
 ```
 
-Or open the notebook in Colab; it writes the package itself and loads `frozen/results.json` (set `use_frozen = False` in `scripts/build_notebook.py` to recompute instead).
+Or open the notebook in Colab; it writes the package itself and loads `frozen/results_v2.json` (set `use_frozen = False` in `scripts/build_notebook.py` to recompute instead).
 
 ## Model overview
 A simulator comparing hypothetical architectures that represent two ways of delivering the same IoT service from low Earth orbit. The presets are illustrative system classes, not any operator's deployment. Two delivery metrics: uplink reception at the satellite (transparent payload: at the gateway), and confirmed delivery with the downlink acknowledgement.
@@ -100,7 +117,7 @@ Scenarios (UAE defaults, all values illustrative): remote utility wells, agricul
 | Energy | `energy` | Per-message state timeline; battery life |
 | Sensitivity | `report.run_extras` | One assumption changed at a time |
 
-## Validation (67 Monte Carlo checks and 21 chronological checks, all pass)
+## Validation (67 Monte Carlo checks and 36 chronological checks, all pass)
 
 LoRa time on air matches the TTN airtime calculator to within 0.05 ms for SF7 to SF12; LoRa SF12 sensitivity matches the SX1276 datasheet (−137 dBm); Monte Carlo LoRa matches pure ALOHA; Monte Carlo LR-FHSS matches the Ullah et al. (IEEE WCL 2022) closed form; NPRACH collision model matches a direct preamble-selection simulation; propagated geometry matches the TR 38.811 slant-range formula; array gains match published estimates for 64 m² and 223 m² apertures at 850 MHz; NB-IoT and LTE-M MCL reproduce 164 dB (23 dBm, NF 3 dB) and 155.7 dB (20 dBm, NF 5 dB) at their stated assumptions (by construction, consistency only); LR-FHSS airtime follows the RP002-1.0.5 hop structure; satellite patterns conserve energy (v1 did not); RACH configurations are valid; Walker and censored-gap handling; v1.4 adds regression tests for the message chronology (no transmission after deadline or contact end, profile conservation, beam hopping), LR-FHSS branch continuity in six regimes, tiered admission accounting, per-TB HARQ, coherence-correlated HARQ, the S.1528 back lobe, capacity-interval coverage on a known crossing, and engine vs reference scheduler; v1.6/v1.7 add the downlink anchor in both calibrations, the acknowledgement-transmitter limits and calendar occupancy, co-channel geometry symmetry, the joint LR-FHSS decode-and-blanking mask (review probe R5), re-send repetition limits (probe R3), the RAR distinct-preamble count and PDU split, the coverage-level chain, delivery ordering invariants and exact reproduction of v1.5.1 with the downlink off. Several checks are internal-consistency tests; independent link-level and measurement benchmarks are Phase 3.
 

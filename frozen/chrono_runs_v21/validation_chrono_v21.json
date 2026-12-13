@@ -1,0 +1,275 @@
+{
+ "C1_fifo_window_none_12": {
+  "ok": true,
+  "dl_jobs": 2486894.0,
+  "rar_pdus": 678761.0,
+  "fifo_violations": 0.0,
+  "window_violations": 0.0,
+  "inversions": 0.0
+ },
+ "C2_preamble_none_12": {
+  "ok": true,
+  "expected": 4308000.812223076,
+  "observed": 4305741.0
+ },
+ "C6_conservation_none_12": {
+  "ok": true,
+  "unfinished": 0.0
+ },
+ "C1_fifo_window_none_20": {
+  "ok": true,
+  "dl_jobs": 2502279.0,
+  "rar_pdus": 864055.0,
+  "fifo_violations": 0.0,
+  "window_violations": 0.0,
+  "inversions": 0.0
+ },
+ "C2_preamble_none_20": {
+  "ok": true,
+  "expected": 12638303.314610071,
+  "observed": 12638600.0
+ },
+ "C6_conservation_none_20": {
+  "ok": true,
+  "unfinished": 0.0
+ },
+ "C1_fifo_window_ac_12": {
+  "ok": true,
+  "dl_jobs": 2907736.0,
+  "rar_pdus": 637647.0,
+  "fifo_violations": 0.0,
+  "window_violations": 0.0,
+  "inversions": 0.0
+ },
+ "C2_preamble_ac_12": {
+  "ok": true,
+  "expected": 2673309.8877182878,
+  "observed": 2673878.0
+ },
+ "C6_conservation_ac_12": {
+  "ok": true,
+  "unfinished": 0.0
+ },
+ "C1_fifo_window_ac_20": {
+  "ok": true,
+  "dl_jobs": 3367368.0,
+  "rar_pdus": 766799.0,
+  "fifo_violations": 0.0,
+  "window_violations": 0.0,
+  "inversions": 0.0
+ },
+ "C2_preamble_ac_20": {
+  "ok": true,
+  "expected": 6297524.724703745,
+  "observed": 6297815.0
+ },
+ "C6_conservation_ac_20": {
+  "ok": true,
+  "unfinished": 0.0
+ },
+ "C3_lrfhss_receiver_20B_10": {
+  "ok": true,
+  "simulated": 0.9808739269758505,
+  "brute_force_reference": 0.9795029590897656,
+  "closed_form_ullah": 0.9872058048957985,
+  "airtime_s": 2.5313280000000002
+ },
+ "C3_lrfhss_receiver_20B_30": {
+  "ok": true,
+  "simulated": 0.8073319999111453,
+  "brute_force_reference": 0.8056122656133405,
+  "closed_form_ullah": 0.8290087853714541,
+  "airtime_s": 2.5313280000000002
+ },
+ "C3_lrfhss_receiver_20B_60": {
+  "ok": true,
+  "simulated": 0.33979093148070566,
+  "brute_force_reference": 0.3409471938221138,
+  "closed_form_ullah": 0.34133087301849474,
+  "airtime_s": 2.5313280000000002
+ },
+ "C3_lrfhss_receiver_50B_10": {
+  "ok": true,
+  "simulated": 0.940051006531783,
+  "brute_force_reference": 0.9390078298503909,
+  "closed_form_ullah": 0.9532468952722979,
+  "airtime_s": 4.067328000000001
+ },
+ "C3_lrfhss_receiver_50B_30": {
+  "ok": true,
+  "simulated": 0.5105928778516127,
+  "brute_force_reference": 0.5109066566842903,
+  "closed_form_ullah": 0.545587729005707,
+  "airtime_s": 4.067328000000001
+ },
+ "C3_lrfhss_receiver_50B_60": {
+  "ok": true,
+  "simulated": 0.01914290839542315,
+  "brute_force_reference": 0.019142853712495255,
+  "closed_form_ullah": 0.006714332030924927,
+  "airtime_s": 4.067328000000001
+ },
+ "C4_light_load_OP-LB-NBIOT": {
+  "ok": true,
+  "chronological": 0.9814744836814804,
+  "stationary_mean_3_seeds": 0.985,
+  "stationary": [
+   0.9853333333333333,
+   0.9863333333333333,
+   0.9833333333333333
+  ]
+ },
+ "C4_light_load_OP-LB-LTEM": {
+  "ok": true,
+  "chronological": 0.9644095831346089,
+  "stationary_mean_3_seeds": 0.965,
+  "stationary": [
+   0.9676666666666667,
+   0.966,
+   0.9613333333333334
+  ]
+ },
+ "C4_light_load_CTRL-NBIOT": {
+  "ok": true,
+  "chronological": 0.9798608271823801,
+  "stationary_mean_3_seeds": 0.9834444444444445,
+  "stationary": [
+   0.9836666666666667,
+   0.981,
+   0.9856666666666667
+  ]
+ },
+ "C4_light_load_CTRL-LRFHSS": {
+  "ok": true,
+  "chronological": 0.9965610246306511,
+  "stationary_mean_3_seeds": 0.9976666666666666,
+  "stationary": [
+   0.9983333333333333,
+   0.9976666666666667,
+   0.997
+  ]
+ },
+ "C5_library_CTRL-NBIOT": {
+  "ok": true,
+  "per_degree": 1600,
+  "base": 0.9050691171052347,
+  "doubled": 0.9048216821601378
+ },
+ "C5_library_CTRL-LRFHSS": {
+  "ok": true,
+  "per_degree": 400,
+  "base": 0.8948657602773629,
+  "doubled": 0.8944670365623664
+ },
+ "C7_duty_hour_ISM": {
+  "ok": true,
+  "acks": 5328,
+  "worst_hour_on_time_s": 359.8049279981642,
+  "limit_s": 360.0,
+  "refused_by_duty": 15309.0
+ },
+ "C7_duty_offtime_ISM": {
+  "ok": true,
+  "acks": 1822,
+  "min_slack_s": 9.575454427235286e-05
+ },
+ "C8_lora_aloha_G0.1": {
+  "ok": true,
+  "simulated": 0.8157646442822634,
+  "pure_aloha": 0.8187307530779818,
+  "packets": 19068.0,
+  "link_failures": 0.009360903272076832
+ },
+ "C8_lora_aloha_G0.3": {
+  "ok": true,
+  "simulated": 0.5471896470294274,
+  "pure_aloha": 0.5488116360940264,
+  "packets": 57464.0,
+  "link_failures": 0.009165684588792446
+ },
+ "C8_lora_aloha_G0.6": {
+  "ok": true,
+  "simulated": 0.3016788624669117,
+  "pure_aloha": 0.30119421191220214,
+  "packets": 114470.0,
+  "link_failures": 0.009310737065472424
+ },
+ "C9_other_networks": {
+  "ok": true,
+  "modeled_tx": 133723.0,
+  "other_tx": 132970.0,
+  "configured_share": 1.0
+ },
+ "C9_blind_copies": {
+  "ok": true,
+  "tx_per_msg_1": 1.0,
+  "tx_per_msg_3": 2.9530532648317624
+ },
+ "C10_light_load_OP-MSS-NBIOT": {
+  "ok": true,
+  "chronological": 0.8130911488769819,
+  "stationary": 0.8081111111111111,
+  "max_latency_cdf_difference": 0.0068166777914033805,
+  "latency_points_s": [
+   5.0,
+   60.0,
+   300.0,
+   900.0,
+   1800.0
+  ]
+ },
+ "C10_light_load_CTRL-SS-NBIOT": {
+  "ok": true,
+  "chronological": 0.8627840583615863,
+  "stationary": 0.8624444444444445,
+  "max_latency_cdf_difference": 0.013969893673278833,
+  "latency_points_s": [
+   5.0,
+   60.0,
+   300.0,
+   900.0,
+   1800.0
+  ]
+ },
+ "C10_light_load_CTRL-SS-LRFHSS": {
+  "ok": true,
+  "chronological": 0.8594247512256507,
+  "stationary": 0.8512222222222222,
+  "max_latency_cdf_difference": 0.009233531950676999,
+  "latency_points_s": [
+   5.0,
+   60.0,
+   300.0,
+   900.0,
+   1800.0
+  ]
+ },
+ "C10_light_load_IO-ISM-LRFHSS": {
+  "ok": true,
+  "chronological": 0.3187371807712716,
+  "stationary": 0.31355555555555553,
+  "max_latency_cdf_difference": 0.0041576037441395375,
+  "latency_points_s": [
+   5.0,
+   60.0,
+   300.0,
+   900.0,
+   1800.0
+  ]
+ },
+ "C10_light_load_IO-SBAND-LRFHSS-HP": {
+  "ok": true,
+  "chronological": 0.8738430711086052,
+  "stationary": 0.8694444444444445,
+  "max_latency_cdf_difference": 0.01116577019318088,
+  "latency_points_s": [
+   5.0,
+   60.0,
+   300.0,
+   900.0,
+   1800.0
+  ]
+ },
+ "all_pass": true,
+ "wall_s": 145
+}
