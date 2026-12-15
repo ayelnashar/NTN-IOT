@@ -1,5 +1,5 @@
 {
- "paper": "Operator-Led 3GPP IoT-NTN Versus IoT-Only LoRaWAN Direct-to-Satellite Networks: A LEO Simulation Study (v19)",
+ "paper": "Elnashar, OJCOMS manuscript version 20 (model 2.2.0)",
  "files": {
   "frozen/results_v2.json": "Source of every number in Section V. Monte Carlo results of release 1.9.1 (frozen/results.json) with every load-dependent entry replaced by the chronological simulators; replaced entries carry source='chronological v2.0' (array runs of release 2.0.0) or 'chronological v2.1'. The Monte Carlo sensitivities are kept as sensitivity_monte_carlo_v191.",
   "frozen/results.json": "Monte Carlo results of release 1.9.1 (commit bf7285f): link budgets, coverage, time coverage, interference, latency distributions, small-satellite and ISM stacks, sensitivities of the Monte Carlo model, contention capacities of the MSS and IoT-only stacks.",
@@ -7,7 +7,24 @@
   "frozen/chrono_runs/": "Every chronological run, one JSON line per (stack, scenario, density, seed, policy, overrides), written by scripts/cellsim_curve.py, scripts/lorasim_curve.py and scripts/chrono_scenario_load.py.",
   "frozen/external_validation_v1_10.json": "Superseded by the chronological checks; kept for the record.",
   "frozen/chrono_v21.json": "Summary of the release 2.1.0 runs: scenario load of all 14 stacks in four scenarios, sensitivities, downlink cases, LoRaWAN retransmissions, orbital phase, co-channel terrestrial cases, load sweeps and capacities of the stacks without an array, transmit-policy rows. Built by scripts/chrono_summary_v21.py.",
-  "frozen/chrono_runs_v21/": "Every release 2.1.0 run (runs_v21.jsonl, one JSON line per run, written by scripts/chrono_v21_runs.py), the 36 chronological checks (validation_chrono_v21.json) and the 67 Monte Carlo checks (validate_mc_v21.txt)."
+  "frozen/chrono_runs_v21/": "Every release 2.1.0 run (runs_v21.jsonl, one JSON line per run, written by scripts/chrono_v21_runs.py), the 36 chronological checks (validation_chrono_v21.json) and the 67 Monte Carlo checks (validate_mc_v21.txt).",
+  "frozen/results_v22.json": {
+   "built_by": "scripts/build_results_v22.py",
+   "model_version": "2.2.0",
+   "inputs": [
+    "frozen/chrono_runs_v22/runs_v22.jsonl",
+    "frozen/chrono_runs_v22/runs_v21x.jsonl",
+    "frozen/results.json (link_level only)"
+   ],
+   "runs_by": [
+    "scripts/chrono_v22_runs.py (groups v20, v22sens)",
+    "scripts/chrono_v21_runs.py (stack set)",
+    "scripts/chrono_run_guarded.py"
+   ],
+   "seeds": "20261122-20261131 (array curves, ten replications), 20261122-20261124 (others)",
+   "checks": "frozen/chrono_runs_v22/validation_chrono_v22.json (47, all pass); Monte Carlo 67/67",
+   "generating_commit": "57ff264"
+  }
  },
  "generating_commit": "81c373d44222e9373e3012ba2fea74a0db8af3f4",
  "runs": {
@@ -853,5 +870,6 @@
   "chronological": "scripts/validate_chrono.py: 36 checks (frozen/chrono_runs_v21/validation_chrono_v21.json); release 2.0.0: 21 checks (frozen/chrono_runs/validation_chrono.json)"
  },
  "capacity_procedure": "scripts/chrono_capacity.py: first crossing of 0.9 per seed, linear interpolation on the density grid, mean and Student-t interval over seeds, seed-paired log-ratio intervals",
- "generating_commit_v2_0": "1743961b6bb5c063d5928194b9746dca6b19469d"
+ "generating_commit_v2_0": "1743961b6bb5c063d5928194b9746dca6b19469d",
+ "generating_commit_v2_2": "57ff264"
 }
