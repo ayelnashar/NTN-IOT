@@ -24,7 +24,7 @@ from .rng import Rng
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SRC = os.path.join(_HERE, "csrc", "lorasim.c")
 _LIB = None
-CAUSES = ["ok", "snr", "doppler", "collision", "no_coverage", "blocked", "expired", "dl"]
+CAUSES = ["ok", "snr", "doppler", "collision", "no_coverage", "blocked", "expired", "dl", "blanked"]
 
 
 class Cfg(ctypes.Structure):
@@ -46,17 +46,19 @@ class Cfg(ctypes.Structure):
                 ("scale", ctypes.c_double), ("seed", ctypes.c_uint64),
                 ("fp", ctypes.c_int), ("fp_cdf", DP), ("probe_q", ctypes.c_double), ("lam_probe", DP),
                 ("other_o", ctypes.c_double), ("copies", ctypes.c_int), ("cp_gap", ctypes.c_double),
-                ("duty", ctypes.c_double * 2), ("duty_mode", ctypes.c_int), ("duty_T", ctypes.c_double)]
+                ("duty", ctypes.c_double * 2), ("duty_mode", ctypes.c_int), ("duty_T", ctypes.c_double),
+                ("v22", ctypes.c_int)]
 
 
 class Out(ctypes.Structure):
     _fields_ = [(n, ctypes.c_double) for n in ("W", "W_ok", "W_del", "W_conf", "W_conf_ok", "W_e", "W_lat", "W_tx")] + \
-               [("W_cause", ctypes.c_double * 8)] + \
+               [("W_cause", ctypes.c_double * 9)] + \
                [(n, ctypes.c_double) for n in ("n_arr", "n_counted", "n_tx", "n_rx", "n_ack", "n_ack_rx1", "n_noack",
                                                "n_blank_el", "n_el", "ack_busy", "unfinished")] + \
                [("rate_hist", ctypes.c_double * 64)] + \
                [("n_duty_block", ctypes.c_double), ("n_other_tx", ctypes.c_double), ("lat_hist", DP),
-                ("ack_log", DP), ("ack_log_cap", ctypes.c_double), ("n_ack_log", ctypes.c_double)]
+                ("ack_log", DP), ("ack_log_cap", ctypes.c_double), ("n_ack_log", ctypes.c_double),
+                ("n_ack_nocontact", ctypes.c_double), ("n_fail_joint", ctypes.c_double), ("n_ack_late_contact", ctypes.c_double)]
 
 
 def _lib():
@@ -115,7 +117,7 @@ def link_library(case, n_per_bin=400, seed=None):
 
 def run(stack, scen, scale, seed=None, confirmed=False, nbtrans=1, stack_over=None, scen_over=None, g_over=None,
         cache_dir=None, n_per_bin=400, warm_s=3600.0, capture_db=None, lib_seed=None, const_rate=None, probe_q=None,
-        duty_mode="hour", ack_log=0):
+        duty_mode="hour", ack_log=0, v22=True):
     """const_rate (packets/s): verification mode with a constant Poisson stream, one long contact, no
     deadline and estimand weights 1 (for comparison with closed-form collision models).
     duty_mode: 'hour' (transmitter on-time in any one-hour window within the limit, ETSI EN 300 220) or
@@ -210,6 +212,7 @@ def run(stack, scen, scale, seed=None, confirmed=False, nbtrans=1, stack_over=No
     for w in range(2):
         cfg.duty[w] = wins[w]["duty"] if (wins[w]["used"] and wins[w]["duty"]) else 0.0
     cfg.duty_mode, cfg.duty_T = {"hour": 0, "offtime": 1}[duty_mode], 3600.0
+    cfg.v22 = int(v22)
     out = Out()
     lh = (ctypes.c_double * LH_N)(); out.lat_hist = ctypes.cast(lh, DP)
     if ack_log:
@@ -242,6 +245,8 @@ def run(stack, scen, scale, seed=None, confirmed=False, nbtrans=1, stack_over=No
                 expired_frac=T["f_exp"],
                 offered_rate_pkts_s_upper_q={str(k): v_ for k, v_ in q.items()}, capture_db=cfg.capture_db,
                 acks_refused_by_duty=out.n_duty_block, other_network_tx=out.n_other_tx, duty_mode=duty_mode,
+                acks_skipped_contact=out.n_ack_nocontact, failures_joint=out.n_fail_joint,
+                acks_past_contact=out.n_ack_late_contact, model_v22=bool(v22),
                 lat_hist=[f_ok * x / W for x in lh],
                 ack_log=[tuple(al[3 * i:3 * i + 3]) for i in range(int(out.n_ack_log))] if ack_log else None,
                 **{k: lat_summary(list(lh), 1.0)[k2] for k, k2 in (("latency_p50_s", "p50"), ("latency_p95_s", "p95"))})

@@ -211,8 +211,8 @@ GLOBAL = dict(
                                 #        'ce_barring' (v1.7 idealized continuous controller) | 'uniform' | 'rar_priority'
     ac_step=0.1,                # access-class barring granularity (10 access classes, TS 36.331 ab-BarringBitmap)
     ra_window_pp=10,            # NB-IoT ra-ResponseWindowSize-NB: pp10 NPDCCH periods (largest value)
-    npdcch_g_ra=8,              # NB-IoT npdcch-StartSF-CSS-RA G (values 1.5..64)
-    cr_timer_pp=8,              # NB-IoT mac-ContentionResolutionTimer-NB: pp8 NPDCCH periods
+    npdcch_g_ra=4,              # v2.2: NB-IoT npdcch-StartSF-CSS-RA G (values 1.5..64); 4 maximised confirmed delivery among {2,4,8,16}
+    cr_timer_pp=64,             # v2.2: NB-IoT contention-resolution timer configured for EDT: pp64 NPDCCH periods (largest), capped at 10.24 s
     ltem_ra_window_s=0.4,       # LTE-M ra-ResponseWindowSize-r13: sf400 (largest value)
     ltem_cr_timer_s=0.4,        # LTE-M mac-ContentionResolutionTimer-r13: sf400
     ce_select="measured",       # v1.7 initial CE level: 'measured' (downlink thresholds) | 'max_ul_dl' (oracle)

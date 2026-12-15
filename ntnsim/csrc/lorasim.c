@@ -25,6 +25,14 @@
  * acknowledged; and a duty-cycle budget per acknowledgement window, either a
  * limit on the transmitter's on-time in any one-hour window (ETSI EN 300 220
  * definition, default) or an off-time of T(1/d - 1) after each transmission.
+ *
+ * v2.2 (review of v19): an acknowledgement is reserved, and charged to the duty budget, only if it ends within
+ * the contact; the device opens RX1 after every uplink and RX2 unless it demodulated a frame for itself in RX1
+ * (TS001-1.0.4 3.3), and pays detection or reception accordingly; a failed packet is attributed by replaying its
+ * decoding with interference removed: SNR if it fails without interference, collision if removing the co-channel
+ * interference alone recovers it, blanking if removing the half-duplex blanking alone recovers it, and collision
+ * (joint) otherwise; uplink latency ends at reception on the ground (half the round trip plus the ground delay of
+ * a regenerative payload); the downlink fade uses the message's block phase.
  */
 #include <math.h>
 #include <stdint.h>
@@ -55,21 +63,25 @@ typedef struct {
     /* v2.1 */
     const double *lam_probe;
     double other_o; int copies; double cp_gap; double duty[2]; int duty_mode; double duty_T;
+    /* v2.2 */
+    int v22;
 } Cfg;
 
 typedef struct {
     double W, W_ok, W_del, W_conf, W_conf_ok, W_e, W_lat, W_tx;
-    double W_cause[8];
+    double W_cause[9];
     double n_arr, n_counted, n_tx, n_rx, n_ack, n_ack_rx1, n_noack, n_blank_el, n_el, ack_busy, unfinished;
     double rate_hist[64];          /* transmissions starting per second, histogram of 2 s windows (counts) */
     double n_duty_block, n_other_tx;
     double *lat_hist;              /* weighted uplink latency of delivered messages, LH_N log bins (may be NULL) */
     double *ack_log; double ack_log_cap, n_ack_log;   /* (start, airtime, window) of every acknowledgement (may be NULL) */
+    /* v2.2 */
+    double n_ack_nocontact, n_fail_joint, n_ack_late_contact;
 } Out;
-#define LH_N 400
-static inline int lh_bin(double x) { if (x < 0.01) return 0; int b = (int)floor((log10(x) + 2.0) * 50.0) + 1; return b < LH_N ? b : LH_N - 1; }
+#define LH_N 2400
+static inline int lh_bin(double x) { if (x < 0.01) return 0; int b = (int)floor((log10(x) + 2.0) * 400.0) + 1; return b < LH_N ? b : LH_N - 1; }
 
-enum { C_OK, C_SNR, C_DOP, C_COLL, C_NOCOV, C_BLOCK, C_EXP, C_DL };
+enum { C_OK, C_SNR, C_DOP, C_COLL, C_NOCOV, C_BLOCK, C_EXP, C_DL, C_BLANK };
 
 typedef struct { uint64_t s; int has; double spare; } Rng;
 static inline uint64_t sm64(uint64_t *x) {
@@ -192,7 +204,7 @@ static void finish(int id, int cause) {
 static void tx_start(int id, double t) {
     Msg *m = &M[id];
     m->t_start = t; m->n_tx++; m->txid = ++txc; if (m->other) O->n_other_tx += 1; else O->n_tx += 1;
-    m->e += C->i_tx * (n_el ? el_e[n_el - 1] : 0) + C->i_rx * (C->w_det[0] * C->used[0] + C->w_det[1]);
+    m->e += C->i_tx * (n_el ? el_e[n_el - 1] : 0) + C->i_rx * (C->v22 ? C->w_det[0] + C->w_det[1] : C->w_det[0] * C->used[0] + C->w_det[1]);
     if (t - win_cnt_t0 >= 2.0) {                           /* offered-rate histogram over 2 s windows */
         if (win_cnt_t0 >= C->win_lo && win_cnt_t0 < C->win_hi) { int b = (int)(win_cnt / 2.0 / 4.0); if (b > 63) b = 63; O->rate_hist[b] += 1; }
         win_cnt_t0 += 2.0 * floor((t - win_cnt_t0) / 2.0); win_cnt = 0;
@@ -214,15 +226,16 @@ static void tx_start(int id, double t) {
 static void tx_end(int id, double t) {
     Msg *m = &M[id];
     double rtt = C->rtt[stepof(t)];
-    int ok = 0, n_snr = 0, n_col = 0;
+    int ok = 0, n_snr = 0, n_col = 0, ok_nc = 0, ok_nb = 0, ok_ni = 0;
     if (C->dop_ok[stepof(m->t_start)]) {
         double snr0 = C->r_p[m->rec] - C->n0_bin[m->bin] - C->obw_db;
-        int hdr = 0, frag = 0;
+        int hdr[4] = { 0, 0, 0, 0 }, frag[4] = { 0, 0, 0, 0 };   /* actual, no collision, no blanking, neither */
         for (int k = 0; k < n_el; k++) {
             double a = m->t_start + el_s[k], b = m->t_start + el_e[k], dur = b - a;
             O->n_el += 1;
             if (snr0 + 10 * log10(fmax(m->fd[k], 1e-12)) < C->snr_req) { n_snr++; continue; }
-            if (C->half_duplex && !ak_free(a + rtt, b + rtt))   /* the acknowledgement calendar is in device time at the receive window */ { O->n_blank_el += 1; n_col++; continue; }
+            int bl = C->half_duplex && !ak_free(a + rtt, b + rtt);   /* acknowledgement calendar in device time */
+            if (bl) O->n_blank_el += 1;
             Chan *q = &CH[m->ch[k]]; double si = 0; int keep = 0;
             for (int i = 0; i < q->n; i++) {             /* scan and drop elements that can no longer overlap */
                 El *x = &q->v[i];
@@ -232,15 +245,24 @@ static void tx_end(int id, double t) {
                 si += x->pw * (fmin(b, x->e) - fmax(a, x->s)) / dur;
             }
             q->n = keep;
-            if (si > 0 && 10 * log10(m->pw[k] / si) < C->capture_db) { n_col++; continue; }
-            if (k < C->nh) hdr++; else frag++;
+            int cl = si > 0 && 10 * log10(m->pw[k] / si) < C->capture_db;
+            if (bl || cl) n_col++;
+            int pass[4] = { !bl && !cl, !bl, !cl, 1 };
+            for (int v = 0; v < 4; v++) if (pass[v]) { if (k < C->nh) hdr[v]++; else frag[v]++; }
         }
-        ok = hdr >= 1 && frag >= C->need;
+        ok = hdr[0] >= 1 && frag[0] >= C->need;
+        ok_nc = hdr[1] >= 1 && frag[1] >= C->need; ok_nb = hdr[2] >= 1 && frag[2] >= C->need; ok_ni = hdr[3] >= 1 && frag[3] >= C->need;
     }
-    int cause = !C->dop_ok[stepof(m->t_start)] ? C_DOP : (n_snr >= n_col ? C_SNR : C_COLL);
+    int cause;
+    if (!C->dop_ok[stepof(m->t_start)]) cause = C_DOP;
+    else if (!C->v22) cause = n_snr >= n_col ? C_SNR : C_COLL;
+    else if (!ok_ni) cause = C_SNR;
+    else if (ok_nc) cause = C_COLL;
+    else if (ok_nb) cause = C_BLANK;
+    else { cause = C_COLL; if (!ok && !m->other) O->n_fail_joint += 1; }
     if (ok) {
         if (!m->other) O->n_rx += 1;
-        if (!m->got_ul) { m->got_ul = 1; m->lat_ul = t + (C->gd_ul >= 0 ? C->gd_ul : rtt / 2) - m->gt; }
+        if (!m->got_ul) { m->got_ul = 1; m->lat_ul = t + (C->v22 ? rtt / 2 + fmax(C->gd_ul, 0.0) : (C->gd_ul >= 0 ? C->gd_ul : rtt / 2)) - m->gt; }
     } else m->last_cause = cause;
     if (m->other || !C->confirmed) {                      /* unconfirmed: blind copies at a fixed spacing */
         if (m->n_tx < C->copies) {
@@ -256,6 +278,7 @@ static void tx_end(int id, double t) {
         for (int q = 0; q < 2; q++) {
             if (!C->used[q]) continue;
             double a = t + C->delay[q];
+            if (C->v22 && a + C->t_ack[q] > C->cend[m->step]) { O->n_ack_nocontact += 1; continue; }   /* past the contact */
             if (!ak_free(a, a + C->t_ack[q])) continue;
             if (!duty_ok(q, a, C->t_ack[q])) { O->n_duty_block += 1; continue; }
             w = q; ak_add(a, a + C->t_ack[q], t); duty_add(q, a, C->t_ack[q]); O->ack_busy += C->t_ack[q];
@@ -265,10 +288,15 @@ static void tx_end(int id, double t) {
         if (w >= 0) {
             O->n_ack += 1; if (w == 0) O->n_ack_rx1 += 1;
             double a = t + C->delay[w], b = a + C->t_ack[w];
-            m->e += C->i_rx * (C->t_ack[w] - C->w_det[w] - (w == 0 ? C->w_det[1] : 0));
             double snr = (w == 0 ? C->r_snr1 : C->r_snr2)[m->rec];
-            double fd = fade_avg(&m->fdl, &m->rng, a, b, C->coh, C->r_k[m->rec]);
-            if (snr + 10 * log10(fmax(fd, 1e-12)) >= C->ack_req[w] && b <= C->cend[m->step]) {
+            double fd = fade_avg(&m->fdl, &m->rng, a + (C->v22 ? m->ph : 0), b + (C->v22 ? m->ph : 0), C->coh, C->r_k[m->rec]);
+            int dec = snr + 10 * log10(fmax(fd, 1e-12)) >= C->ack_req[w];
+            if (C->v22) {                                  /* reception instead of detection; RX2 not opened after RX1 success */
+                m->e += C->i_rx * (C->t_ack[w] - C->w_det[w]);
+                if (w == 0 && dec) m->e -= C->i_rx * C->w_det[1];
+                if (b > C->cend[m->step]) O->n_ack_late_contact += 1;
+            } else m->e += C->i_rx * (C->t_ack[w] - C->w_det[w] - (w == 0 ? C->w_det[1] : 0));
+            if (dec && b <= C->cend[m->step]) {
                 if (b - m->gt <= C->deadline + 1e-9) { finish(id, C_OK); return; }
                 finish(id, C_EXP); return;
             }

@@ -95,10 +95,13 @@ for a, b in pairs:
 for a, b in [("nb_ac", "lr"), ("nb_none", "lr")]:
     if a in blocks and b in blocks:
         seeds = sorted(set(blocks[a]) & set(blocks[b]))
-        lr_ = [math.log(blocks[a][s][0] / blocks[b][s][0]) for s in seeds]
+        lr_ = [math.log(blocks[a][s][0] / blocks[b][s][0]) for s in seeds
+               if isinstance(blocks[a][s][0], float) and isinstance(blocks[b][s][0], float)]
+        if len(lr_) < 2:
+            continue
         n = len(lr_); m = sum(lr_) / n
         sd = math.sqrt(sum((x - m) ** 2 for x in lr_) / (n - 1))
-        t95 = {3: 2.920, 5: 2.132, 10: 1.833}.get(n, 1.833)
+        t95 = {2: 6.314, 3: 2.920, 4: 2.353, 5: 2.132, 6: 2.015, 7: 1.943, 8: 1.895, 9: 1.860, 10: 1.833}[n]
         lo, hi = math.exp(m - t95 * sd / math.sqrt(n)), math.exp(m + t95 * sd / math.sqrt(n))
         res.setdefault("equivalence", {})["%s/%s" % (a, b)] = dict(
             ratio=math.exp(m), ci90=(lo, hi), margin=(1 / 1.1, 1.1),
@@ -111,7 +114,7 @@ for nm, files, flt in [("nb_ac", NB, {"barring": "ac"}), ("nb_none", NB, {"barri
                        ("op_nb_none", F("op_nb.jsonl"), {"barring": "none"}),
                        ("op_ltem_ac", F("op_ltem.jsonl"), {"barring": "ac"}),
                        ("op_ltem_none", F("op_ltem.jsonl"), {"barring": "none"})]:
-    if nm not in res:
+    if nm not in res or res[nm]["mean"] is None:
         continue
     rows = near(files, flt, res[nm]["mean"])
     if not rows:
@@ -123,7 +126,9 @@ for nm, files, flt in [("nb_ac", NB, {"barring": "ac"}), ("nb_none", NB, {"barri
               energy_j=mean([r["energy_per_msg_j"] for r in rows]),
               latency_mean_s=mean([r.get("latency_mean_s") for r in rows]))
     for k in ("ac_bitmap_barred_mean", "ab_per_nrsrp_thresh2_share", "ab_per_nrsrp_thresh1_share", "rar_late_frac",
-              "max_dl_wait_s", "tx_per_msg", "fifo_violations", "window_violations", "fifo_inversions"):
+              "max_dl_wait_s", "tx_per_msg", "fifo_violations", "window_violations", "fifo_inversions",
+              "responses_deferred", "msg3_not_granted", "rar_pdus", "preambles", "msg3_collisions", "n_arrivals",
+              "cr_expiries", "stale_finals", "barring_checks_barred", "wall_s"):
         if k in rows[0]:
             op[k] = mean([r[k] for r in rows])
     if "dl_busy_s" in rows[0]:
@@ -151,8 +156,9 @@ if S:
         base_seeds = sorted(cr)
     if base_seeds:
         for pol in ("ac", "none"):
+            sc = [r["scale"] for r in rows if r["barring"] == pol] or [r["scale"] for r in rows]
             b = [r for r in load(NB, {"barring": pol}) if r["seed"] in base_seeds
-                 and 8 <= r["km2_nominal"] <= 16]
+                 and min(sc) <= r["scale"] <= max(sc)]
             out["base|" + pol] = summary(crossings(b))
     res["barring_sensitivity"] = out
 # scenario-load comparison and validation

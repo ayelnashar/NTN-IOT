@@ -36,7 +36,9 @@ def crossings(rows, key="pdr_deadline", target=0.9):
     by the run (devices_per_km2)."""
     by = defaultdict(dict)
     for r in rows:
-        by[r["seed"]][r["devices_per_km2"]] = key(r) if callable(key) else r[key]
+        v = key(r) if callable(key) else r[key]
+        if v is not None:
+            by[r["seed"]][r["devices_per_km2"]] = v
     out = {}
     for sd, cur in by.items():
         xs = sorted(cur)
@@ -60,19 +62,25 @@ def contention_ok(r):
     study (capacity where collision and blocking reach 10 % of the link-feasible messages)."""
     c = r["causes"]
     den = r["pdr"] + c["collision"] + c["blocked"]
-    return 1.0 - (c["collision"] + c["blocked"]) / den if den > 0 else 1.0
+    return 1.0 - (c["collision"] + c["blocked"]) / den if den > 0 else None   # v2.2: undefined without exposure
 
 
 def summary(cr):
     v = [c for c, _, _ in cr.values() if isinstance(c, float)]
     m, lo, hi = tint(v) if v else (None, None, None)
+    bd = [c for c, _, _ in cr.values() if not isinstance(c, float)]
+    # v2.2: censored replications are reported, not averaged; with any censoring the estimate is a bound
     return dict(mean=m, ci95=(lo, hi), n=len(v), per_seed=v, monotone=all(x[1] for x in cr.values()),
-                boundary=[c for c, _, _ in cr.values() if not isinstance(c, float)])
+                boundary=bd, n_censored=len(bd), n_seeds=len(cr),
+                below=max((b[1] for b in bd if b[0] == "below"), default=None),
+                above=min((b[1] for b in bd if b[0] == "above"), default=None))
 
 
 def paired_ratio(ca, cb):
     seeds = sorted(set(ca) & set(cb))
     lr = [math.log(ca[s][0] / cb[s][0]) for s in seeds if isinstance(ca[s][0], float) and isinstance(cb[s][0], float)]
+    if len(lr) < 2:
+        return dict(ratio=math.exp(lr[0]) if lr else None, ci95=None, n=len(lr))
     m, lo, hi = tint(lr)
     return dict(ratio=math.exp(m), ci95=(math.exp(lo), math.exp(hi)) if lo is not None else None, n=len(lr))
 

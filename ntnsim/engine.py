@@ -60,7 +60,7 @@ from .antenna import SatAntenna
 from .rng import Rng
 from . import presets as PR
 
-MODEL_VERSION = "2.1.0"
+MODEL_VERSION = "2.2.0"
 _TL_CACHE = {}
 _PROF_CACHE = {}
 
@@ -217,8 +217,9 @@ class Case:
                 rmax = [2 ** math.ceil(math.log2(max(1, self.rar_tab[l][1]["ctrl"]["r"]))) for l in range(3)]
                 per_ = [r * self.g["npdcch_g_ra"] * 1e-3 for r in rmax]
                 self.ra_rmax = rmax
-                self.ra_win = [self.g["ra_window_pp"] * x for x in per_]
-                self.cr_timer = [self.g["cr_timer_pp"] * x for x in per_]
+                # v2.2: both capped at 10.24 s (TS 36.331 RACH-ConfigCommon-NB field descriptions, FDD)
+                self.ra_win = [min(self.g["ra_window_pp"] * x, 10.24) for x in per_]
+                self.cr_timer = [min(self.g["cr_timer_pp"] * x, 10.24) for x in per_]
             else:
                 self.ra_rmax = [None] * 3
                 self.ra_win = [self.g["ltem_ra_window_s"]] * 3

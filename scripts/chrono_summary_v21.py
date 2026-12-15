@@ -114,7 +114,7 @@ for st in ("CTRL-SS-NBIOT", "CTRL-SS-LRFHSS", "CTRL-SS-LORA-SF12"):
 S["pol"] = pol
 S["n_runs"] = len(rows)
 os.makedirs("frozen", exist_ok=True)
-json.dump(S, open("frozen/chrono_v21.json", "w"), indent=1, default=str)
+json.dump(S, open(os.environ.get("V21_OUT", "frozen/chrono_v21.json"), "w"), indent=1, default=str)
 print("runs", len(rows), "groups", {g: len(S[g]) for g in ("scen", "sens", "dls", "retx", "phase", "tn", "swp")})
 for st, c in S["capacity"].items():
     print(st, "service", c["service"]["mean"], c["service"]["boundary"][:1], "contention", c["contention"]["mean"],

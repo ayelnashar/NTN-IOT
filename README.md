@@ -1,10 +1,10 @@
-# ntnsim v2.1.0: Operator 3GPP IoT-NTN vs IoT-only LoRaWAN NTN over LEO
+# ntnsim v2.2.0: Operator 3GPP IoT-NTN vs IoT-only LoRaWAN NTN over LEO
 
 Code and frozen results for the paper
 
 > A. Elnashar, "Operator-Led 3GPP IoT-NTN Versus IoT-Only LoRaWAN Direct-to-Satellite Networks: A LEO Simulation Study," submitted to *IEEE Open Journal of the Communications Society*, 2026.
 
-Every number, table and figure in the paper comes from `frozen/results_v2.json`: the Monte Carlo results of release 1.9.1 (`frozen/results.json`) with every load-dependent entry replaced by the chronological cell simulators of releases 2.0.0 and 2.1.0 and marked (`source = "chronological v2.0"` or `"chronological v2.1"`). `frozen/MANIFEST.json` gives, for every result file, the generating commit, stacks, scenarios, seeds, overrides and checks; `frozen/chrono_runs/` and `frozen/chrono_runs_v21/` hold every chronological run. All presets are illustrative system classes, not any operator's deployment, and no measured network data is used.
+Every number, table and figure in the paper (version 20) comes from `frozen/results_v22.json`, built by `scripts/build_results_v22.py` from the chronological runs of release 2.2.0 in `frozen/chrono_runs_v22/` (`runs_v22.jsonl`, `runs_v21x.jsonl`, validation and pass traces). Every load-dependent entry carries `source = "chronological v2.2"` and the build fails otherwise; only the load-independent link-level quantities (`link_level`) come from the Monte Carlo results of release 1.9.1 (`frozen/results.json`). Files of earlier releases (`results_v2.json`, `chrono_v2.json`, `chrono_v21.json`, `chrono_runs/`, `chrono_runs_v21/`) are kept for history and are not read by the build. All presets are illustrative system classes, not any operator's deployment, and no measured network data is used.
 
 ## Repository layout
 
@@ -12,46 +12,32 @@ Every number, table and figure in the paper comes from `frozen/results_v2.json`:
 |---|---|
 | `ntnsim/` | Simulator package: Monte Carlo model (standard library only) and the chronological cell simulators (`csrc/cellsim.c`, `csrc/lorasim.c`, compiled with gcc on first use; drivers `cellsim.py`, `lorasim.py`) |
 | `NTN_IoT_Operator_vs_LoRaWAN_Simulator.ipynb` | Self-contained Colab notebook, executed on the frozen results |
-| `frozen/` | `results_v2.json` (paper), `results.json` (v1.9.1 Monte Carlo), `chrono_v2.json` and `chrono_v21.json` (chronological summaries), `chrono_runs/`, `chrono_runs_v21/`, `MANIFEST.json`, figures |
+| `frozen/` | `results_v22.json` (paper version 20), `chrono_v22_array.json` and `chrono_v22.json` (summaries), `chrono_runs_v22/` (runs, validation, traces), `paper_figs/`; history: `results_v2.json`, `results.json`, `chrono_runs/`, `chrono_runs_v21/` |
 | `scripts/cellsim_curve.py`, `scripts/lorasim_curve.py` | Delivery-versus-load curves of the chronological simulators |
 | `scripts/chrono_scenario_load.py`, `scripts/chrono_summary.py`, `scripts/chrono_capacity.py` | Scenario-load runs, summary and capacity estimation |
 | `scripts/chrono_v21_runs.py`, `scripts/chrono_summary_v21.py`, `scripts/merge_results_v2.py` | v2.1 runs of every stack, summary and merge into `results_v2.json` |
-| `scripts/validate_chrono.py`, `ntnsim/lrref.py` | 36 checks of the chronological simulators; independent brute-force LR-FHSS receiver |
+| `scripts/chrono_v22_runs.py`, `scripts/build_results_v22.py` | v2.2 reruns of every array curve and sensitivity; build of `results_v22.json` |
+| `scripts/validate_chrono.py`, `ntnsim/lrref.py` | 47 checks of the chronological simulators (incl. an independent replay of the random-access timing rules); independent brute-force LR-FHSS receiver |
 | `scripts/run_batch.py` | Recomputes the Monte Carlo results (about 3.5 h of processor time) |
 | `CHANGELOG.md` | Model history and stated limitations |
 
-## Headline results (chronological simulators)
+## Headline results (release 2.2.0)
 
-Delivery at the scenario load (v2.1.0):
+Delivery at the scenario load for every stack and scenario: `CHANGELOG.md` (v2.2.0) and `results_v22.json["scenario_matrix"]`.
 
-| Stack (utility wells, scenario load) | Uplink | Confirmed | Disaster uplink |
-|---|---|---|---|
-| OP-LB-NBIOT | 98.2 % | 98.0 % | 26.7 % |
-| OP-MSS-NBIOT | 66.6 % | 66.5 % | 0.4 % |
-| IO-ISM-LRFHSS | 28.8 % | 1.6 % | 0.0 % |
-| IO-SBAND-LRFHSS-HP | 86.6 % | 57.9 % | 8.2 % |
-| CTRL-NBIOT | 98.1 % | 97.9 % | 27.5 % |
-| CTRL-LRFHSS | 99.7 % | 97.8 % | 46.9 % |
-| CTRL-LORA-SF12 | 75.8 % | 74.7 % | 0.0 % |
-| CTRL-SS-NBIOT | 82.7 % | 82.5 % | 2.8 % |
-| CTRL-SS-LRFHSS | 85.0 % | 79.9 % | 11.0 % |
-
-Capacity on the large array (v2.0.0, unchanged in v2.1.0):
-
-| Quantity (utility wells, first visibility, devices/km²) | v2.0.0 |
+| Quantity (utility wells, first visibility, devices/km²) | v2.2.0 |
 |---|---|
 | CTRL-LRFHSS uplink capacity | 10.88 [10.87, 10.90] |
-| CTRL-NBIOT uplink capacity, standard access barring | 12.76 [12.61, 12.91] |
-| CTRL-NBIOT uplink capacity, no barring | 9.12 [8.95, 9.29] |
-| Ratio NB-IoT / LR-FHSS, barring | 1.17 [1.16, 1.19] |
-| Ratio NB-IoT / LR-FHSS, no barring | 0.84 [0.82, 0.85] |
-| CTRL-NBIOT confirmed capacity, barring | 12.64 [12.49, 12.79] |
-| CTRL-LRFHSS confirmed capacity, NbTrans 1 / 3 / 8 | 2.70 [2.68, 2.71] / 4.37 [4.36, 4.38] / 4.77 [4.75, 4.79] |
-| Confirmed ratio, NbTrans 1 / 3 / 8 | 4.65 [4.56, 4.74] / 2.87 [2.81, 2.93] / 2.63 [2.58, 2.68] |
-| OP-LB-NBIOT uplink capacity, barring / no barring | 12.91 [12.75, 13.07] / 9.12 [8.86, 9.38] |
-| OP-LB-LTEM uplink capacity, barring / no barring | 60.6 (range 60.2 to 61.0, 3 seeds) / 42.1 (range 41.3 to 42.7, 3 seeds) |
+| CTRL-NBIOT uplink capacity, access barring | 9.51 [9.40, 9.61] |
+| CTRL-NBIOT uplink capacity, no barring | 6.31 [6.19, 6.43] |
+| Ratio NB-IoT / LR-FHSS, barring / no barring | 0.87 [0.86, 0.88] / 0.58 [0.57, 0.59] |
+| CTRL-NBIOT confirmed capacity, barring | 9.23 [9.13, 9.33] |
+| CTRL-LRFHSS confirmed capacity, NbTrans 1 / 3 / 8 | 2.70 / 4.37 / 4.77 |
+| Confirmed ratio, NbTrans 1 / 3 / 8 | 3.40 [3.33, 3.47] / 2.10 [2.06, 2.14] / 1.92 [1.89, 1.95] |
+| OP-LB-NBIOT uplink capacity, barring / no barring | 9.42 [9.29, 9.55] / 6.13 |
+| OP-LB-LTEM uplink capacity, barring / no barring (3 seeds) | 27.1 / 14.1 |
 
-Intervals: Student-t 95 % over independent replications (ten unless stated); ratios are seed-paired log-ratio intervals. Without access control LR-FHSS carries more devices than NB-IoT on the same satellite, allocation, power and transmit policy; with the standard NB-IoT access barring NB-IoT carries more. Neither ratio is within +-10 % of one. For confirmed delivery NB-IoT carries several times as many devices, because one satellite transmitter must send every LoRaWAN acknowledgement at a fixed instant.
+Intervals: Student-t 95 % over independent replications (ten unless stated); ratios are seed-paired log-ratio intervals. On the same satellite, allocation, power and transmit policy LR-FHSS carries more devices at 90 % uplink delivery in every case tested but one (both waiting for 30°, with barring: ratio 1.03); for confirmed delivery NB-IoT carries about twice as many, because one satellite transmitter must send every LoRaWAN acknowledgement at a fixed instant. Release 2.1 reported the opposite uplink ordering with barring; the difference comes from the corrected random-access timing (see `CHANGELOG.md`).
 
 ## Chronological cell simulators (v2.0)
 
@@ -82,11 +68,11 @@ The downlink is modelled for every stack (`ntnsim/downlink.py`, `ntnsim/txn.py`)
 ```
 pip install -r requirements.txt
 python3 -c "from ntnsim import validate; validate.run()"     # 67 checks (Monte Carlo model)
-PYTHONPATH=. python3 scripts/validate_chrono.py out.json        # 36 checks (chronological simulators)
+PYTHONPATH=. python3 scripts/validate_chrono.py out.json        # 47 checks (chronological simulators)
 python3 scripts/run_batch.py                                 # full recomputation
 ```
 
-Or open the notebook in Colab; it writes the package itself and loads `frozen/results_v2.json` (set `use_frozen = False` in `scripts/build_notebook.py` to recompute instead).
+Or open the notebook in Colab; it writes the package itself and loads `frozen/results_v22.json` (fetched from this repository when run outside it).
 
 ## Model overview
 A simulator comparing hypothetical architectures that represent two ways of delivering the same IoT service from low Earth orbit. The presets are illustrative system classes, not any operator's deployment. Two delivery metrics: uplink reception at the satellite (transparent payload: at the gateway), and confirmed delivery with the downlink acknowledgement.

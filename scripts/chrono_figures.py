@@ -14,7 +14,7 @@ from ntnsim.figures import COL  # noqa: E402
 from chrono_capacity import load  # noqa: E402
 
 D = sys.argv[1]
-C = json.load(open("frozen/chrono_v2.json"))
+C = json.load(open(os.environ.get("CHRONO_JSON", "frozen/chrono_v2.json")))
 OUT = "frozen/paper_figs"
 os.makedirs(OUT, exist_ok=True)
 INK, INK2, GRID = "#0b0b0b", "#52514e", "#e4e3df"
@@ -68,7 +68,7 @@ for ax, (title, lines) in zip(axs, panels):
         if ck in C and C[ck]["mean"]:
             ax.plot([C[ck]["mean"]], [0.9], marker="o", ms=2.6, color=col, ls="none")
     ax.axhline(0.9, color=INK2, lw=0.6, ls=":")
-    ax.set_xlim(0, 20); ax.set_ylim(0.6, 1.0)
+    ax.set_xlim(0, 20); ax.set_ylim(0.4, 1.0)
     ax.set_ylabel("Delivered within deadline")
     ax.set_title(title, loc="left")
     ax.legend(loc="lower left", ncol=1)

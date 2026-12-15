@@ -1,4 +1,4 @@
-/* Chronological NB-IoT / LTE-M cell simulator (ntnsim v2.0).
+/* Chronological NB-IoT / LTE-M cell simulator (ntnsim v2.2).
  *
  * One satellite cell (the beam that serves the reference site) is simulated
  * event by event over the arrival window of the study. Message starts follow
@@ -15,6 +15,18 @@
  *   blocks on an uplink subcarrier pool (EDT: first block on the response
  *   grant; every later attempt needs a downlink grant) with HARQ chase
  *   combining on a block-fading channel -> final downlink message.
+ *
+ * v2.2 (review of v19): the contention-resolution timer governs the final message and Msg3 retransmission
+ * grants (TS 36.321 5.1.5, started at the end of each Msg3 transmission plus the UE-eNB round trip in NTN); a
+ * final message that cannot reach the device before the timer expires is not sent, and the device restarts the
+ * random access with its data (the network keeps the first copy). The response window opens 4 subframes (41 for
+ * 64 or more repetitions; 3 for LTE-M) after the last preamble subframe plus the round trip (TS 36.321 5.1.4);
+ * the 40 ms NPRACH gap every 64 repetitions is part of the preamble (TS 36.211 10.1.6.1); downlink jobs start at
+ * the NPDCCH search-space occasions of their level; windows and timers are capped at 10.24 s (TS 36.331). Msg3
+ * uses one grant per coverage level, set before the identities are known (EDT, configured maximum TBS), starting
+ * k0 after the response. The barring controller can use only receiver-observable inputs (bar_obs = 1): detected
+ * preambles, Msg3 outcomes, late responses and the busy time that has elapsed. A device applies a backoff only
+ * after it has decoded a response carrying the backoff indicator.
  *
  * Every queue is served in the order jobs reach it, because jobs enter a
  * server only when their arrival event is processed and events are processed
@@ -73,6 +85,19 @@ typedef struct {
     /* broad footprints: background devices spread over the footprint, probes at the site */
     int fp; const double *fp_cdf; double probe_q;
     const double *lam_probe;       /* v2.1, broad footprints: site release rate at each step (counted probes) */
+    /* v2.2 */
+    double ra_off[NL];       /* response-window offset after the last preamble subframe (s) */
+    double pre_dur[NL];      /* preamble duration including NPRACH gaps (s) */
+    double pd_T[NL];         /* NPDCCH search-space period of the level (s); 0: no alignment */
+    double msg3_k0;          /* Msg3 scheduling delay after the end of the response (s) */
+    int lvl_grant;           /* 1: Msg3 and data use a per-level grant chosen from the candidates below */
+#define NG 6
+    int g_n[NL]; double g_ttb[NL * NG], g_req[NL * NG]; int g_units[NL * NG];
+    int bar_obs;             /* 1: receiver-observable controller inputs */
+    int bi_rule;             /* 1: backoff only after a decoded backoff indicator */
+    int cr_on_success;       /* 1: contention-resolution timer on the successful Msg3 path */
+    double msg3_dmax;        /* largest extra Msg3 delay a response grant can signal (s); 0: unlimited */
+    int rar_defer;           /* v2.2: a preamble whose Msg3 does not fit is answered in a later response PDU of the window */
 } Cfg;
 
 typedef struct {
@@ -86,9 +111,14 @@ typedef struct {
     /* per-step traces (allocated by caller, n_steps each, may be NULL) */
     double *tr_arr, *tr_dl, *tr_late, *tr_ok, *tr_bar, *tr_w;
     double *lat_hist;              /* weighted uplink latency of delivered messages, LH_N log bins (may be NULL) */
+    /* v2.2 */
+    double n_cr_exp, n_stale_fin, n_stale_grant, n_stale_pre, n_dup_ul, n_notx, n_ul_full;
+    double viol_cr, viol_open;     /* finals received after the device's timer; responses before the window opens */
+    double *ev_log; double ev_cap, n_ev;   /* replay log: rows of 8 doubles (may be NULL) */
+    double n_rar_defer;            /* responses moved to a later PDU of their window */
 } Out;
-#define LH_N 400
-static inline int lh_bin(double x) { if (x < 0.01) return 0; int b = (int)floor((log10(x) + 2.0) * 50.0) + 1; return b < LH_N ? b : LH_N - 1; }
+#define LH_N 2400                 /* v2.2: 400 bins per decade from 0.01 s (0.58 % resolution) */
+static inline int lh_bin(double x) { if (x < 0.01) return 0; int b = (int)floor((log10(x) + 2.0) * 400.0) + 1; return b < LH_N ? b : LH_N - 1; }
 
 enum { C_OK, C_SNR, C_DOP, C_COLL, C_NOCOV, C_BLOCK, C_EXP, C_DL, C_ACQ };
 
@@ -118,18 +148,18 @@ static long poisson(Rng *r, double m) {
 }
 
 /* block fading with a small cache of recent blocks */
-typedef struct { long idx[RING]; float val[RING]; int pos; } Fade;
-static void fade_init(Fade *f) { for (int i = 0; i < RING; i++) f->idx[i] = -1; f->pos = 0; }
+typedef struct { long idx[RING]; float val[RING]; int pos; double ph; } Fade;
+static void fade_init(Fade *f, double ph) { for (int i = 0; i < RING; i++) f->idx[i] = -1; f->pos = 0; f->ph = ph; }
 static double fade_blk(Fade *f, Rng *r, long b, double kdb) {
     for (int i = 0; i < RING; i++) if (f->idx[i] == b) return f->val[i];
     double v = rician(r, kdb); f->idx[f->pos] = b; f->val[f->pos] = (float)v; f->pos = (f->pos + 1) % RING; return v;
 }
 static double fade_avg(Fade *f, Rng *r, double t0, double t1, double coh, double kdb) {
+    t0 += f->ph; t1 += f->ph;                         /* per-message phase of the block grid (as lorasim) */
     long b0 = (long)floor(t0 / coh), b1 = (long)floor(t1 / coh);
     if (t1 <= t0) return fade_blk(f, r, b0, kdb);
     if ((b1 + 1) * coh - t1 >= coh - 1e-12) b1--;
     if (b1 < b0) b1 = b0;
-    if (b1 - b0 > 63) { double a = 0; for (int q = 0; q < 64; q++) a += fade_blk(f, r, b0 + (b1 - b0) * q / 63, kdb); return a / 64; }
     double a = 0, d = t1 - t0;
     for (long b = b0; b <= b1; b++) {
         double ov = fmin(t1, (b + 1) * coh) - fmax(t0, b * coh);
@@ -142,6 +172,7 @@ static double fade_avg(Fade *f, Rng *r, double t0, double t1, double coh, double
 typedef struct {
     int rec, step, l, a_l, n, tb, harq, kk, last_why, counted, alive, started;
     double gt, ta, lim, ac, acc, e, t_mark, u_tx, t_tb, w, lat;
+    double t_cr; int ul_got, bi, units; double lat_ul, req;
     Rng rng; Fade ful, fdl;
 } Msg;
 
@@ -171,7 +202,7 @@ static Ev pop(void) {
 }
 
 /* RAR jobs */
-typedef struct { int l, npre; double t_end, rtt; int *cnt, *mem; } Job;
+typedef struct { int l, npre; double t_end, rtt, t_o; int *cnt, *mem; } Job;
 static Job *J; static int n_j, cap_j; static int *jfree; static int n_jfree;
 static int new_job(void) {
     if (n_jfree) return jfree[--n_jfree];
@@ -211,10 +242,22 @@ static void charge(Msg *m, double I, double a, double b) {
     if (b > a) m->e += I * (b - a);
 }
 
+static double bo(Msg *m) { return (!C->bi_rule || m->bi) ? ur(&m->rng) * C->backoff_s : 0.0; }
+static inline double align(double t, double T) { return T > 0 ? ceil(t / T - 1e-9) * T : t; }
+static void ev_log(double a, double b, double c, double d, double e, double f, double g, double h) {
+    if (!O->ev_log || O->n_ev >= O->ev_cap) return;
+    double *r = O->ev_log + 8 * (long)O->n_ev; r[0] = a; r[1] = b; r[2] = c; r[3] = d; r[4] = e; r[5] = f; r[6] = g; r[7] = h;
+    O->n_ev += 1;
+}
+
 static void finish(int id, int cause, int deliv, double lat, int conf) {
     Msg *m = &M[id];
     if (!m->alive) return;
     m->alive = 0;
+    if (m->ul_got) {                       /* the network already holds the data: delivered, maybe unconfirmed */
+        if (!deliv) { deliv = 1; conf = 0; cause = C_OK; }
+        lat = m->lat_ul;
+    }
     if (m->counted) {
         double w = m->w;
         O->W += w; O->W_cause[cause] += w; O->W_e += w * m->e;
@@ -233,18 +276,27 @@ static void finish(int id, int cause, int deliv, double lat, int conf) {
 static int lim_cause(Msg *m) { return (C->cend[m->step] <= m->gt + C->deadline) ? C_NOCOV : C_EXP; }
 
 static double last_end = -1e30;
+static double cum_dl;                               /* scheduled downlink busy time since the start */
 static void dl_note(double t_arr, double s0, double dur) {
-    if (s0 < t_arr - 1e-12 || s0 < last_end - 1e-12) O->viol_fifo += 1;
+    if (s0 < t_arr - 1e-9 || s0 < last_end - 1e-9) O->viol_fifo += 1;   /* 1 ns: occasion alignment rounds by up to 3e-11 s */
     last_end = s0 + dur;
     if (t_arr < last_dl_arr - 1e-12) O->inversions += 1;
     last_dl_arr = t_arr;
     if (s0 - t_arr > O->max_dl_wait) O->max_dl_wait = s0 - t_arr;
-    O->dl_busy += dur; w_busy += dur; O->dl_jobs += 1;
+    O->dl_busy += dur; w_busy += dur; cum_dl += dur; O->dl_jobs += 1;
     if (O->tr_dl) O->tr_dl[stepof(s0)] += dur;
 }
 
 /* uplink pool: m units for dur (gNB time) at the earliest x >= e; returns x */
 static int cmpd(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return (x > y) - (x < y); }
+static double cum_ul;
+static double ul_peek(int units, double e) {       /* earliest start without reserving */
+    int S = C->ul_units; if (units > S) units = S; if (units < 1) units = 1;
+    static double tmp[4096];
+    for (int i = 0; i < S; i++) tmp[i] = ul_free[i];
+    qsort(tmp, S, sizeof(double), cmpd);
+    return fmax(e, tmp[units - 1]);
+}
 static double ul_reserve(int units, double e, double dur) {
     int S = C->ul_units; if (units > S) units = S; if (units < 1) units = 1;
     static double tmp[4096]; static int idx[4096];
@@ -254,7 +306,7 @@ static double ul_reserve(int units, double e, double dur) {
     int k = 0;   /* take the units with the latest free time not after x (best fit), then earliest */
     for (int i = 0; i < S && k < units; i++) if (ul_free[i] <= x) idx[k++] = i;
     for (int i = 0; i < k; i++) ul_free[idx[i]] = x + dur;
-    O->ul_busy += units * dur; w_ul += units * dur;
+    O->ul_busy += units * dur; w_ul += units * dur; cum_ul += units * dur;
     return x;
 }
 
@@ -292,34 +344,66 @@ static void fail_or_retry(int id, double t_next, int why) {
     push(t_next, E_REACC, id, 0);
 }
 
+/* v2.2: the response grant of level l: among the level's candidate allocations (each closes the level's design
+   link), the one that ends first given the uplink pool, starting within the grant's largest delay; -1 if none */
+static int pick_grant(int l, double e) {
+    int best = -1; double fin = 1e300;
+    for (int i = 0; i < C->g_n[l]; i++) {
+        int k = l * NG + i; double x = ul_peek(C->g_units[k], e);
+        if (C->msg3_dmax > 0 && x > e + C->msg3_dmax + 1e-12) continue;
+        double f = x + C->g_ttb[k] * C->ul_dil;
+        if (f < fin - 1e-12) { fin = f; best = k; }
+    }
+    return best;
+}
+static void cr_expire(int id, int why) {                       /* contention-resolution timer expired at the device */
+    Msg *m = &M[id];
+    O->n_cr_exp += 1;
+    charge(m, C->i_idle, m->t_mark, m->t_cr); m->t_mark = m->t_cr;
+    fail_or_retry(id, m->t_cr + bo(m), why);
+}
+
 static void ul_attempt(int id, double e_gnb, double rtt) {   /* reserve and transmit one TB attempt */
     Msg *m = &M[id];
-    double x = ul_reserve(C->r_units[m->rec], e_gnb, m->t_tb * C->ul_dil);
+    double x = C->cr_on_success ? ul_peek(m->units, e_gnb) : ul_reserve(m->units, e_gnb, m->t_tb * C->ul_dil);
     double u = x - rtt / 2;
     charge(m, C->i_idle, m->t_mark, u);
-    if (u + m->t_tb > m->lim) { charge(m, C->i_tx, u, u + m->t_tb); finish(id, lim_cause(m), 0, 0, 0); return; }
+    if (u + m->t_tb > m->lim) { O->n_notx += 1; finish(id, lim_cause(m), 0, 0, 0); return; }   /* the device does not transmit */
+    if (C->cr_on_success) ul_reserve(m->units, e_gnb, m->t_tb * C->ul_dil);   /* v2.2: no reservation for a transmission that cannot happen */
     charge(m, C->i_tx, u, u + m->t_tb);
     double fd = fade_avg(&m->ful, &m->rng, u, u + m->t_tb, C->coh, C->r_k[m->rec]);
     m->acc += pow(10, (C->r_cn0[m->rec] + 10 * log10(fmax(fd, 1e-12))) / 10);
     m->u_tx = u; m->t_mark = u + m->t_tb; m->harq++;
+    if (m->tb == 0 && C->cr_on_success) m->t_cr = u + m->t_tb + rtt + C->cr_timer[m->l];   /* (re)started per Msg3 TX */
     push(x + m->t_tb, E_ULDONE, id, 0);
 }
 
-static void access_ok(int id, double t_r, double rtt) {
+static void access_ok(int id, double t_r, double t_m3, double rtt, int gk) {
     Msg *m = &M[id];
     if (!C->r_ulok[m->rec]) { finish(id, C->r_ulwhy[m->rec], 0, 0, 0); return; }
     if (!C->edt) m->e += C->setup_extra;
+    if (C->lvl_grant) { m->t_tb = C->g_ttb[gk]; m->units = C->g_units[gk]; m->req = C->g_req[gk]; }
+    else { m->t_tb = C->r_ttb[m->rec]; m->units = C->r_units[m->rec]; m->req = C->r_req[m->rec]; }
     m->tb = 0; m->harq = 0; m->acc = 0; m->t_mark = t_r;
-    ul_attempt(id, t_r + rtt / 2, rtt);
+    ul_attempt(id, t_m3 + rtt / 2, rtt);
 }
 
+static double o_grant[NL], o_fail[NL];             /* observable: responded preambles and failed Msg3 */
 static void do_occ(int l, double t_o) {
     Vec *p = &pend[l];
     push(t_o + C->period[l], E_OCC, l, 0);
     if (!p->n) return;
-    int n = p->n; int *ids = malloc(n * sizeof(int)); memcpy(ids, p->v, n * sizeof(int)); p->n = 0;
+    double t_end = t_o + C->pre_dur[l], rtt = rtt_at(t_o);
+    int n0 = p->n, n = 0; int *ids = malloc(n0 * sizeof(int));
+    for (int i = 0; i < n0; i++) {                   /* a device whose preamble would end after its limit stays silent */
+        int id = p->v[i]; Msg *m = &M[id];
+        if (!m->alive) continue;
+        if (t_end > m->lim) { O->n_stale_pre += 1; finish(id, m->n ? m->last_why : lim_cause(m), 0, 0, 0); continue; }
+        ids[n++] = id;
+    }
+    p->n = 0;
+    if (!n) { free(ids); return; }
     O->n_occ_used += 1;
-    double t_end = t_o + C->reps[l] * C->preamble_s, rtt = rtt_at(t_o);
     int P = C->npre[l];
     int *pre = malloc(n * sizeof(int)), *cnt = calloc(P, sizeof(int)), *dt_ = calloc(P, sizeof(int));
     for (int i = 0; i < n; i++) {
@@ -332,19 +416,19 @@ static void do_occ(int l, double t_o) {
     w_att[l] += n;
     for (int i = 0; i < n; i++) if (cnt[pre[i]] > 1) { w_col[l] += 1; O->coll_obs += 1; }
     O->coll_exp += n * (1 - pow(1 - 1.0 / P, n - 1));   /* exact conditional on n uniform choices */
-    double w_end = t_end + rtt + C->ra_win[l];
-    /* preambles with a detected member get a response; collect members */
+    double w_open = t_end + rtt + C->ra_off[l], w_end = w_open + C->ra_win[l];
     int nd = 0; for (int q = 0; q < P; q++) if (dt_[q]) nd++;
     for (int i = 0; i < n; i++) if (!dt_[pre[i]]) {        /* nothing detected on this preamble */
         Msg *m = &M[ids[i]];
-        charge(m, C->i_idle, t_end, t_end + rtt); charge(m, C->i_rx, t_end + rtt, w_end);
+        charge(m, C->i_idle, t_end, w_open); charge(m, C->i_rx, w_open, w_end);
         m->t_mark = w_end;
+        if (nd) m->bi = 1;                             /* a response PDU for this occasion carries the indicator */
         int det = (C->r_det[m->rec] >> l) & 1;
-        fail_or_retry(ids[i], w_end + ur(&m->rng) * C->backoff_s, det ? C_DL : C_SNR);
+        fail_or_retry(ids[i], w_end + bo(m), det ? C_DL : C_SNR);
     }
     if (nd) {
         int jid = new_job(); Job *jb = &J[jid];
-        jb->l = l; jb->npre = nd; jb->t_end = t_end; jb->rtt = rtt;
+        jb->l = l; jb->npre = nd; jb->t_end = t_end; jb->rtt = rtt; jb->t_o = t_o;
         jb->cnt = malloc(nd * sizeof(int)); int nm = 0;
         int *ord = malloc(nd * sizeof(int)), k = 0;
         for (int q = 0; q < P; q++) if (dt_[q]) ord[k++] = q;
@@ -356,16 +440,16 @@ static void do_occ(int l, double t_o) {
             for (int i = 0; i < n; i++) if (pre[i] == ord[q]) jb->mem[pos++] = ids[i];
         }
         free(ord);
-        push(t_end + rtt / 2, E_RAR, jid, 0);
+        push(w_open - rtt / 2, E_RAR, jid, 0);         /* the base station may answer from the window opening */
     }
     free(ids); free(pre); free(cnt); free(dt_);
 }
 
 static void do_rar(int jid, double t_g) {
     Job *jb = &J[jid]; int l = jb->l; double rtt = jb->rtt;
-    double s0 = fmax(t_g, dl_free);
-    if (s0 < t_g - 1e-12 || s0 < last_end - 1e-12) O->viol_fifo += 1;
-    double w_open = jb->t_end + rtt, w_end = w_open + C->ra_win[l];
+    double s0 = align(fmax(t_g, dl_free), C->pd_T[l]);
+    if (s0 < t_g - 1e-9 || s0 < last_end - 1e-9) O->viol_fifo += 1;
+    double w_open = jb->t_end + rtt + C->ra_off[l], w_end = w_open + C->ra_win[l];
     double t_pdu = s0, used = 0;
     int nmax = C->rar_nmax[l], pos = 0, q = 0;
     if (t_g < last_dl_arr - 1e-12) O->inversions += 1;
@@ -378,8 +462,29 @@ static void do_rar(int jid, double t_g) {
         if (late) { O->n_late += 1; w_late += 1; if (O->tr_late) O->tr_late[stepof(t_g)] += 1; }
         double dur = C->rar_sf[l * NRAR + sz] * 1e-3 / C->avail, req = C->rar_req[l * NRAR + sz];
         double t_rx = t_pdu + rtt / 2;
+        if (!late) { o_grant[l] += sz; ev_log(1, l, jb->t_end, rtt, t_rx, t_rx + C->ctrl_s[l], C->reps[l], jb->t_o); }
         for (int a = 0; a < sz; a++, q++) {
             int c = jb->cnt[q]; int *mm = jb->mem + pos; pos += c;
+            if (!late && C->rar_defer && C->lvl_grant && C->msg3_dmax > 0) {
+                /* the base station knows its uplink calendar: when no Msg3 resource fits this PDU's grant delay, it
+                   leaves the preamble out and answers it in a later response PDU of the same window [TS 36.321 5.1.4] */
+                double t_m30 = t_pdu + rtt / 2 + dur + C->msg3_k0;
+                if (pick_grant(l, t_m30 + rtt / 2) < 0) {
+                    double xb = 1e300;
+                    for (int i = 0; i < C->g_n[l]; i++) { double x = ul_peek(C->g_units[l * NG + i], t_m30 + rtt / 2); if (x < xb) xb = x; }
+                    double d1 = C->rar_sf[l * NRAR + 1] * 1e-3 / C->avail;
+                    double t2 = xb - rtt - d1 - C->msg3_k0;
+                    if (t2 + rtt / 2 + C->ctrl_s[l] <= w_end) {
+                        int j2 = new_job(); jb = &J[jid]; Job *jn = &J[j2];
+                        jn->l = l; jn->npre = 1; jn->t_end = jb->t_end; jn->rtt = rtt; jn->t_o = jb->t_o;
+                        jn->cnt = malloc(sizeof(int)); jn->cnt[0] = c;
+                        jn->mem = malloc(c * sizeof(int)); for (int i = 0; i < c; i++) jn->mem[i] = mm[i];
+                        push(fmax(t2, t_pdu), E_RAR, j2, 0);
+                        O->n_rar_defer += 1; o_grant[l] -= 1;
+                        continue;
+                    }
+                }
+            }
             int dec[64]; int nd = 0;
             for (int i = 0; i < c; i++) {
                 Msg *m = &M[mm[i]];
@@ -387,44 +492,63 @@ static void do_rar(int jid, double t_g) {
                 if (!late) {
                     double fd = fade_avg(&m->fdl, &m->rng, t_rx, t_rx + dur, C->coh, C->r_k[m->rec]);
                     ok = C->r_snrdl[m->rec] + 10 * log10(fmax(fd, 1e-12)) >= req;
+                    if (ok) m->bi = 1;
                 }
                 if (ok && nd < 64) dec[nd++] = mm[i];
                 else {
                     charge(m, C->i_idle, jb->t_end, w_open); charge(m, C->i_rx, w_open, w_end); m->t_mark = w_end;
-                    fail_or_retry(mm[i], w_end + ur(&m->rng) * C->backoff_s, C_DL);
+                    fail_or_retry(mm[i], w_end + bo(m), C_DL);
                 }
             }
-            double t_r = t_rx + dur + C->gap;
+            double t_r = t_rx + dur + C->gap, t_m3 = t_rx + dur + C->msg3_k0;
+            int nd0 = nd, gk = -1;
+            if (nd >= 1 && C->lvl_grant) gk = pick_grant(l, t_m3 + rtt / 2);
+            if (nd >= 1 && C->msg3_dmax > 0) {             /* v2.2: the response grant fixes the Msg3 time */
+                int un = C->lvl_grant ? (gk >= 0 ? C->g_units[gk] : 0) : C->r_units[M[dec[0]].rec];
+                if ((C->lvl_grant && gk < 0) || (!C->lvl_grant && ul_peek(un, t_m3 + rtt / 2) > t_m3 + rtt / 2 + C->msg3_dmax + 1e-12)) {
+                    O->n_ul_full += 1;                     /* no uplink resource within the grant's delay: not granted */
+                    for (int i = 0; i < nd; i++) { Msg *m = &M[dec[i]];
+                        charge(m, C->i_idle, jb->t_end, w_open); charge(m, C->i_rx, w_open, w_end); m->t_mark = w_end;
+                        fail_or_retry(dec[i], w_end + bo(m), C_DL); }
+                    nd = 0;
+                }
+            }
             if (nd == 1) {
                 Msg *m = &M[dec[0]];
                 charge(m, C->i_idle, jb->t_end, w_open); charge(m, C->i_rx, w_open, t_r);
-                if (t_r > m->lim) finish(dec[0], lim_cause(m), 0, 0, 0);
-                else access_ok(dec[0], t_r, rtt);
-            } else if (nd > 1) {                          /* Msg3 collision on the shared grant */
+                if (t_m3 > m->lim) finish(dec[0], lim_cause(m), 0, 0, 0);
+                else access_ok(dec[0], t_r, t_m3, rtt, gk);
+            }
+            if (!late && nd0 != 1) o_fail[l] += 1;        /* the base station sees no decodable Msg3 */
+            if (nd > 1) {                                 /* Msg3 collision on the shared grant */
                 O->n_coll += 1;
-                double m3 = 0; for (int i = 0; i < nd; i++) if (C->r_ulok[M[dec[i]].rec]) { m3 = C->r_ttb[M[dec[i]].rec]; break; }
-                int units = C->r_units[M[dec[0]].rec];
-                double x = m3 > 0 ? ul_reserve(units, t_r + rtt / 2, m3 * C->ul_dil) : t_r + rtt / 2;
+                double m3; int units;
+                if (C->lvl_grant) { m3 = C->g_ttb[gk]; units = C->g_units[gk]; }
+                else { m3 = 0; for (int i = 0; i < nd; i++) if (C->r_ulok[M[dec[i]].rec]) { m3 = C->r_ttb[M[dec[i]].rec]; break; }
+                       units = C->r_units[M[dec[0]].rec]; }
+                double x = m3 > 0 ? ul_reserve(units, t_m3 + rtt / 2, m3 * C->ul_dil) : t_m3 + rtt / 2;
                 double u = x - rtt / 2;
+                double crw = C->cr_timer[l] + (C->cr_on_success ? rtt : 0.0);
                 for (int i = 0; i < nd; i++) {
                     Msg *m = &M[dec[i]];
                     charge(m, C->i_idle, jb->t_end, w_open); charge(m, C->i_rx, w_open, t_r);
                     charge(m, C->i_idle, t_r, u);
-                    double mm3 = C->r_ulok[m->rec] ? m3 : 0;
+                    double mm3 = (C->lvl_grant || C->r_ulok[m->rec]) ? m3 : 0;
                     charge(m, C->i_tx, u, u + mm3);
-                    charge(m, C->i_rx, u + mm3, u + mm3 + C->cr_timer[l]);
-                    m->t_mark = u + mm3 + C->cr_timer[l];
-                    fail_or_retry(dec[i], m->t_mark + ur(&m->rng) * C->backoff_s, C_COLL);
+                    charge(m, C->i_rx, u + mm3, u + mm3 + crw);
+                    m->t_mark = u + mm3 + crw;
+                    fail_or_retry(dec[i], m->t_mark + bo(m), C_COLL);
                 }
             }
         }
         if (!late) {
-            if (t_pdu + rtt / 2 < w_open - 1e-9 || t_pdu + rtt / 2 + C->ctrl_s[l] > w_end + 1e-9) O->viol_win += 1;
+            if (t_pdu + rtt / 2 < w_open - 1e-9) O->viol_open += 1;
+            if (t_pdu + rtt / 2 + C->ctrl_s[l] > w_end + 1e-9) O->viol_win += 1;
             t_pdu += dur; used += dur;
         }
     }
     dl_free = s0 + used; last_end = dl_free;
-    O->dl_busy += used; w_busy += used; O->dl_jobs += 1;
+    O->dl_busy += used; w_busy += used; cum_dl += used; O->dl_jobs += 1;
     if (O->tr_dl) O->tr_dl[stepof(s0)] += used;
     free(jb->cnt); free(jb->mem); jfree[n_jfree++] = jid;
 }
@@ -432,17 +556,20 @@ static void do_rar(int jid, double t_g) {
 static void do_uldone(int id, double t_g) {
     Msg *m = &M[id];
     double rtt = rtt_at(t_g);
-    if (10 * log10(m->acc) >= C->r_req[m->rec]) {          /* transport block decoded */
+    if (10 * log10(m->acc) >= m->req) {                  /* transport block decoded */
         m->tb++; m->harq = 0; m->acc = 0;
         if (m->tb >= C->r_ntb[m->rec]) {
-            double lat = m->u_tx + m->t_tb + rtt_at(m->u_tx) + C->gd - m->gt;
-            /* delivered; final message follows (confirmation) */
+            double lat = m->u_tx + m->t_tb + rtt_at(m->u_tx) / 2 + C->gd - m->gt;   /* reception at the network */
+            if (m->ul_got) O->n_dup_ul += 1;
+            else { m->ul_got = 1; m->lat_ul = lat; }
             m->kk = 0; m->t_mark = m->u_tx + m->t_tb;
-            m->lat = lat;
+            m->lat = m->lat_ul;
             push(t_g + C->harq_proc, E_FIN, id, 0);
             return;
         }
-    } else if (m->harq >= C->harq_max) { charge(m, C->i_idle, m->t_mark, m->t_mark + rtt); finish(id, C_SNR, 0, 0, 0); return; }
+    } else if (m->harq >= C->harq_max) {
+        if (C->cr_on_success && m->tb == 0) { cr_expire(id, C_SNR); return; }   /* Msg3 never decoded: the device waits for its timer */
+        charge(m, C->i_idle, m->t_mark, m->t_mark + rtt); finish(id, C_SNR, 0, 0, 0); return; }
     m->kk = 0;
     push(t_g + C->harq_proc, E_GRANT, id, 0);
 }
@@ -453,10 +580,16 @@ static void do_dl(int id, double t_g, int fin) {
     const double *sfv = fin ? C->r_fin_sf : C->r_dci_sf, *rqv = fin ? C->r_fin_req : C->r_dci_req;
     double sf = sfv[m->rec * C->n_esc + m->kk], req = rqv[m->rec * C->n_esc + m->kk];
     double dur = sf * 1e-3 / C->avail;
-    double s0 = fmax(t_g, dl_free); dl_free = s0 + dur;
+    double s0 = align(fmax(t_g, dl_free), C->pd_T[m->l]);
+    double u0 = s0 + rtt / 2;
+    int under_cr = C->cr_on_success && (fin || m->tb == 0);   /* final or Msg3 retransmission grant */
+    if (under_cr && u0 + dur > m->t_cr + 1e-12) {      /* cannot reach the device before its timer expires: not sent */
+        if (fin) O->n_stale_fin += 1; else O->n_stale_grant += 1;
+        cr_expire(id, C_DL); return;
+    }
+    dl_free = s0 + dur;
     dl_note(t_g, s0, dur);
     if (fin) O->n_fin += 1; else O->n_grant_tx += 1;
-    double u0 = s0 + rtt / 2;
     int got = 0;
     if (u0 + dur <= m->lim) {
         double fd = fade_avg(&m->fdl, &m->rng, u0, u0 + dur, C->coh, C->r_k[m->rec]);
@@ -465,40 +598,60 @@ static void do_dl(int id, double t_g, int fin) {
     charge(m, C->i_idle, m->t_mark, u0); charge(m, C->i_rx, u0, u0 + dur + C->gap); m->t_mark = u0 + dur + C->gap;
     if (fin) {
         double lat = m->lat;
-        if (got) { if (!C->rai) charge(m, C->i_idle, m->t_mark, m->t_mark + C->inact_s); finish(id, C_OK, 1, lat, 1); return; }
+        if (got) {
+            if (under_cr) { if (u0 + dur > m->t_cr + 1e-9) O->viol_cr += 1;
+                            ev_log(2, m->l, m->u_tx + m->t_tb, rtt_at(m->u_tx), C->cr_timer[m->l], u0, u0 + dur, C->reps[m->l]); }
+            if (!C->rai) charge(m, C->i_idle, m->t_mark, m->t_mark + C->inact_s);
+            finish(id, C_OK, 1, lat, 1); return;
+        }
         if (++m->kk >= C->n_esc || u0 + dur > m->lim) { if (!C->rai) charge(m, C->i_idle, m->t_mark, m->t_mark + C->inact_s); finish(id, C_OK, 1, lat, 0); return; }
         push(s0 + dur + rtt + C->harq_proc, E_FIN, id, 0); return;
     }
     if (u0 + dur > m->lim) { finish(id, lim_cause(m), 0, 0, 0); return; }
     if (m->kk == 0) O->n_grant += 1;
-    if (got) { ul_attempt(id, m->t_mark + rtt / 2, rtt); return; }
+    if (got) {
+        if (under_cr) ev_log(3, m->l, m->u_tx + m->t_tb, rtt_at(m->u_tx), C->cr_timer[m->l], u0, u0 + dur, C->reps[m->l]);
+        ul_attempt(id, m->t_mark + rtt / 2, rtt); return;
+    }
     /* the grant reserved uplink resources the device will not use */
-    ul_reserve(C->r_units[m->rec], u0 + dur + C->gap + rtt / 2, m->t_tb * C->ul_dil);
+    ul_reserve(m->units, u0 + dur + C->gap + rtt / 2, m->t_tb * C->ul_dil);
     if (++m->kk >= C->n_esc) { finish(id, C_DL, 0, 0, 0); return; }
     push(s0 + dur + rtt + C->harq_proc, E_GRANT, id, 0);
 }
 
+static double el_dl_prev, el_ul_prev;
 static void do_ctrl(double t) {
     /* closed-loop control of the two standard knobs, one step per update:
-       - preamble contention (fraction of preamble transmissions that shared their preamble, worst level with at
-         least 20 transmissions in the window) above coll_hi: one more access class barred; below coll_lo
-         with no link overload: one fewer;
+       - preamble contention above coll_hi: one more access class barred; below coll_lo with no link overload:
+         one fewer. Information-rich controller (bar_obs = 0): fraction of preamble transmissions that shared their
+         preamble. Observable controller (bar_obs = 1): fraction of responded preambles whose Msg3 the base
+         station could not decode, with the thresholds mapped to the same offered load;
        - downlink or uplink overload (utilisation above bar_hi, late responses above late_hi, uplink above
-         ul_hi): ab-PerNRSRP one step deeper (deep-coverage responses cost the most downlink time); both
-         links below bar_lo without late responses: one step back. */
+         ul_hi): ab-PerNRSRP one step deeper; both links below bar_lo without late responses: one step back.
+         Observable controller: utilisation is the busy time that elapsed in the window, not scheduled work. */
     push(t + C->bar_T, E_CTRL, 0, 0);
-    double U = w_busy / C->bar_T, lf = w_sent > 0 ? w_late / w_sent : 0, ul = w_ul / (C->ul_units * C->bar_T);
+    double U, ul;
+    if (C->bar_obs) {
+        double el_dl = cum_dl - fmax(0.0, dl_free - t), el_ul = cum_ul;
+        for (int i = 0; i < C->ul_units; i++) el_ul -= fmax(0.0, ul_free[i] - t);
+        U = (el_dl - el_dl_prev) / C->bar_T; ul = (el_ul - el_ul_prev) / (C->ul_units * C->bar_T);
+        el_dl_prev = el_dl; el_ul_prev = el_ul;
+    } else { U = w_busy / C->bar_T; ul = w_ul / (C->ul_units * C->bar_T); }
+    double lf = w_sent > 0 ? w_late / w_sent : 0;
     int link_over = U > C->bar_hi || lf > C->late_hi || ul > C->ul_hi;
     int link_low = U < C->bar_lo && lf <= 0.0 && ul < C->bar_lo;
     double cf = 0;
-    for (int l = 0; l < C->L; l++) if (w_att[l] >= 20 && w_col[l] / w_att[l] > cf) cf = w_col[l] / w_att[l];
+    for (int l = 0; l < C->L; l++) {
+        if (C->bar_obs) { if (o_grant[l] >= 20 && o_fail[l] / o_grant[l] > cf) cf = o_fail[l] / o_grant[l]; }
+        else if (w_att[l] >= 20 && w_col[l] / w_att[l] > cf) cf = w_col[l] / w_att[l];
+    }
     if (cf > C->coll_hi) { if (k_ac < 10) k_ac++; }
     else if (cf < C->coll_lo && !link_over) { if (k_ac > 0) k_ac--; }
     if (link_over) { if (nr_bar < C->L - 1) nr_bar++; }
     else if (link_low) { if (nr_bar > 0) nr_bar--; }
     rot = (rot + 1) % 10;
     w_busy = w_late = w_sent = w_ul = 0;
-    for (int l = 0; l < NL; l++) { w_att[l] = 0; w_col[l] = 0; }
+    for (int l = 0; l < NL; l++) { w_att[l] = 0; w_col[l] = 0; o_grant[l] = 0; o_fail[l] = 0; }
     if (t >= C->win_lo && t < C->win_hi) {
         O->bar_mean[0] += k_ac / 10.0; O->bar_mean[1] += nr_bar >= 1; O->bar_mean[2] += nr_bar >= 2; O->t_ctrl += 1;
     }
@@ -521,7 +674,7 @@ static void do_step(int j, double t) {
         int id = new_msg(); Msg *m = &M[id];
         memset(m, 0, sizeof(Msg));
         uint64_t sd = C->seed * 0x9E3779B97F4A7C15ULL ^ (++msg_serial * 0xD1B54A32D192ED03ULL);
-        m->rng.s = sm64(&sd); fade_init(&m->ful); fade_init(&m->fdl);
+        m->rng.s = sm64(&sd); fade_init(&m->ful, ur(&m->rng) * C->coh); fade_init(&m->fdl, ur(&m->rng) * C->coh);
         double span = fmin(C->dt, C->cend[j] - C->pre_s - t);   /* schedules start only where sync and GNSS fit */
         if (span <= 0) span = C->dt;
         double ts = t + ur(&G) * span;
@@ -559,8 +712,8 @@ int cellsim_run(const Cfg *cfg, Out *out) {
     dl_free = -1e30; last_dl_arr = -1e30; last_end = -1e30;
     ul_free = calloc(cfg->ul_units, sizeof(double));
     for (int i = 0; i < cfg->ul_units; i++) ul_free[i] = -1e30;
-    w_busy = w_late = w_sent = w_ul = 0;
-    for (int l = 0; l < NL; l++) { w_att[l] = 0; w_col[l] = 0; }
+    w_busy = w_late = w_sent = w_ul = 0; cum_dl = cum_ul = el_dl_prev = el_ul_prev = 0;
+    for (int l = 0; l < NL; l++) { w_att[l] = 0; w_col[l] = 0; o_grant[l] = 0; o_fail[l] = 0; }
     int j0 = (int)floor(cfg->t0 / cfg->dt); if (j0 < 0) j0 = 0;
     push(j0 * cfg->dt, E_STEP, j0, 0);
     for (int l = 0; l < cfg->L; l++) push(ceil(cfg->t0 / cfg->period[l]) * cfg->period[l], E_OCC, l, 0);

@@ -1,5 +1,33 @@
 # Changelog
 
+## v2.2.0 (paper version 20): standard random-access timing, observable barring, corrected Class A accounting
+
+The review of paper version 19 found that the NB-IoT model accepted final messages after the device's contention-resolution timer would have expired, opened response windows without the subframe offset, ignored the 40 ms NPRACH gap, gave each device a Msg3 grant computed from its own link and drove barring with quantities a base station cannot observe. Release 2.2.0 corrects these and the LoRaWAN acknowledgment accounting, reruns every chronological result and builds one fresh results file. **The corrections reverse the uplink capacity ranking of version 19:** on equal infrastructure LR-FHSS now carries more devices at 90 % uplink delivery than NB-IoT in every case but one; NB-IoT still carries about twice as many with confirmed delivery.
+
+* **cellsim, access timing** (TS 36.321 / 36.331 / 36.211 / 36.213): contention-resolution timer for EDT (pp64 NPDCCH periods, capped at 10.24 s) on the successful path, restarted per Msg3; a final message or Msg3 retransmission grant that cannot reach the device before it expires is not sent and the device restarts random access with its data (delivered but unconfirmed if the network already holds it). Response window opens 4 subframes (41 from 64 repetitions; LTE-M 3) after the last preamble subframe plus the round trip and lasts min(10 Rmax G, 10.24 s). 40 ms NPRACH gap per 64 repetitions. Downlink jobs start at NPDCCH search-space occasions (Rmax G), G = 4. Backoff only after a decoded response that carries the indicator. Stale contenders are dropped before contention.
+* **cellsim, Msg3 grant**: one grant per coverage level, built from the EDT transport-block sizes and the Rel-13 NPUSCH table for the 5th percentile of the level's devices, chosen at response time among candidate allocations (NB-IoT tone allocations; LTE-M 1/2/3/6 PRB) as the one that ends first. Msg3 at k0 = 12 subframes (LTE-M 6) with at most 52 ms (LTE-M 1 ms) of extra delay; when no candidate fits, the base station answers the preamble in a later response PDU of the same window (`rar_defer`), or not at all.
+* **cellsim, barring**: the default controller observes only the failed-Msg3 share of responded preambles and elapsed busy time (thresholds 39 % / 27 %); the information-rich controller of v2.1 is a sensitivity (`bar_obs=False`).
+* **cellsim, other**: one-way latency to reception at the satellite; per-message fading phase with the exact overlap integral (the 64-block shortcut is gone); latency histograms with 400 bins per decade and log-linear quantiles.
+* **lorasim**: an acknowledgment is reserved only if it ends within the contact; Class A energy charges RX1 and RX2 detection whatever window the network uses, reception replaces detection, RX2 is not opened after a demodulated RX1 frame; loss causes by counterfactual decoding with a separate `blanked` cause.
+* **Results**: `scripts/build_results_v22.py` builds `frozen/results_v22.json` (fresh schema: `link_level` from the Monte Carlo model, everything else chronological v2.2 with source and model version, the build fails otherwise) from `frozen/chrono_runs_v22/runs_v22.jsonl` (array curves, 2058 runs) and `runs_v21x.jsonl` (stack set, 880 runs). Censored capacity replications are reported as bounds; the contention index returns undefined for an empty population. Goodput of broad footprints is labelled a projection.
+* **Checks** (`scripts/validate_chrono.py`, 47, all pass): new C11 replays every response, final message and grant against the timing rules computed from the standard (0 violations over 6.0 million events); C12: no acknowledgment after its contact; C10 covers all nine broad-footprint stacks with interference removed (tested) and with co-traffic (reported); C4 and the cellular C10 run with the release 2.1 access rules that the Monte Carlo model shares, the release 2.2 value is reported beside it. The FIFO diagnostic tolerance is 1 ns (start times aligned to NPDCCH occasions carry rounding of up to 3e-11 s); the production runs used 1e-12 s, which only changes the `fifo_violations` counter. Monte Carlo model: 67/67.
+
+### v2.2.0 headline values
+
+| Stack (utility wells, scenario load) | Uplink | Confirmed | Disaster uplink |
+|---|---|---|---|
+| OP-LB-NBIOT | 99.4 % | 99.1 % | 30.3 % |
+| OP-LB-LTEM | 99.5 % | 99.4 % | 36.1 % |
+| OP-MSS-NBIOT | 56.6 % | 56.2 % | 0.1 % |
+| IO-ISM-LRFHSS | 28.8 % | 1.6 % | 0.0 % |
+| IO-SBAND-LRFHSS-HP | 86.6 % | 58.0 % | 8.2 % |
+| CTRL-NBIOT | 99.4 % | 99.0 % | 33.8 % |
+| CTRL-LRFHSS | 99.7 % | 97.8 % | 46.9 % |
+| CTRL-SS-NBIOT | 78.5 % | 78.2 % | 1.2 % |
+| CTRL-SS-LRFHSS | 85.0 % | 79.9 % | 11.0 % |
+
+Capacity on the large array (devices/km2, mean of ten replications): NB-IoT control 9.51 with barring, 6.31 without; LR-FHSS 10.88; NB-IoT/LR-FHSS 0.87 [0.86, 0.88] with barring, 0.58 [0.57, 0.59] without. Confirmed: NB-IoT 9.23, LR-FHSS 2.70 / 4.37 / 4.77 with NbTrans 1 / 3 / 8. Operator NB-IoT 9.42, LTE-M 27.09 (three replications).
+
 ## v2.1.0 (paper version 19): one chronological model for every load-dependent result
 
 Release 2.0.0 left the small-satellite stacks, the ISM and S-band stacks and the LoRa stacks on the Monte Carlo model, because the chronological LoRaWAN simulator had no duty-cycle limit. Release 2.1.0 moves them all: every delivery, latency, energy, capacity, goodput, sensitivity, downlink case, retransmission case and orbital-phase value in `frozen/results_v2.json` now comes from `cellsim` or `lorasim` (`source = "chronological v2.1"`, or `"chronological v2.0"` for the array runs that did not change). The Monte Carlo model still supplies links, coverage, cell sizes and noise rise. The old Monte Carlo sensitivity values are kept as `sensitivity_monte_carlo_v191`.

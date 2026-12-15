@@ -16,6 +16,22 @@ sys.path.insert(0, os.getcwd())
 from ntnsim.figures import COL, MAIN, CONTROL, _ls  # noqa: E402
 
 R = json.load(open(os.environ.get("NTN_RESULTS", "frozen/results.json")))
+if "link_level" in R:                     # v2.2 schema (results_v22.json): adapt to the keys the figures read
+    for k_ in ("coverage_curve", "time_coverage", "cell_radius", "ism_by_satellite"):
+        if k_ in R["link_level"]:
+            R[k_] = R["link_level"][k_]
+    for st_, cap_ in R["capacity"]["utility_wells"].items():
+        for nm_, c_ in list(cap_.items()):
+            if c_ is None:
+                cap_[nm_] = dict(devices_per_km2=0)
+            elif c_.get("devices_per_km2") is None:
+                c_["devices_per_km2"] = 0           # censored: drawn as 'below the lowest load', see the table
+    pm_ = []
+    for row_ in R["policy_matrix"]:
+        sv_ = row_.get("service") or {}
+        pm_.append(dict(stack=row_["stack"], policy=row_["policy"], service_per_km2=sv_.get("devices_per_km2") or 0,
+                        service_ci95=sv_.get("devices_per_km2_ci95")))
+    R["policy_matrix"] = pm_
 OUT = "frozen/paper_figs"
 os.makedirs(OUT, exist_ok=True)
 INK, INK2, GRID = "#0b0b0b", "#52514e", "#e4e3df"
@@ -157,7 +173,7 @@ save(fig, "p_noise")
 fig, ax = plt.subplots(figsize=(W1, 3.3))
 cap = R["capacity"]["utility_wells"]
 for off, key, hatch, lab in ((-0.2, "service", None, "Service capacity (≥90% on time)"),
-                             (0.2, "contention", "/////", "Contention capacity (≤10% collision or blocking)")):
+                             (0.2, "contention", "/////", "Contention index (10% collision or blocking)")):
     first = True
     for v, s_ in zip(y, STACKS):
         c = cap[s_][key]
@@ -173,7 +189,7 @@ for off, key, hatch, lab in ((-0.2, "service", None, "Service capacity (≥90% o
             ax.errorbar(val, v + off, xerr=[[val - lo], [hi - val]], fmt="none", ecolor=INK, lw=0.6, capsize=1.5)
             txt = f"{val:,.1f}" if val >= 1 else f"{val:.2g}"
             if key == "contention" and not (cap[s_]["service"].get("devices_per_km2") or 0):
-                txt += "  (service capacity 0)"
+                txt += "  (no service capacity)"
             ax.text(hi * 1.35, v + off, txt, va="center", fontsize=5.3)
 ax.set_xscale("log"); ax.set_xlim(1e-6, 2e3)
 ax.set_yticks(y); ax.set_yticklabels(STACKS, fontsize=5.8); ax.invert_yaxis()
@@ -256,7 +272,7 @@ for off, pol, hatch, lab in ((-0.2, "first_visible", None, "Transmit at first vi
                 hi = ci[1]
             ax.text(hi * 1.3, v + off, f"{val:,.2f}" if val >= 0.1 else f"{val:.2g}", va="center", fontsize=5.3)
         elif pol == "first_visible":
-            ax.text(1.3e-3, v, "0 under both policies (below 90% on time unloaded)", va="center", fontsize=5.3, color=INK2)
+            ax.text(1.3e-3, v, "below 90% on time at 1% load under both policies", va="center", fontsize=5.3, color=INK2)
 ax.set_xscale("log"); ax.set_xlim(1e-3, 1e2)
 ax.set_yticks(yy); ax.set_yticklabels(stk, fontsize=5.8); ax.set_ylim(len(stk) - 0.5, -0.5)
 ax.tick_params(axis="y", which="both", right=False); ax.grid(axis="y", visible=False)

@@ -36,7 +36,7 @@ from .rng import Rng
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SRC = os.path.join(_HERE, "csrc", "cellsim.c")
 _LIB = None
-NL, NRAR, NESC = 3, 13, 8
+NL, NRAR, NESC, NG = 3, 13, 8, 6
 CAUSES = ["ok", "snr", "doppler", "collision", "no_coverage", "blocked", "expired", "dl", "acquisition"]
 
 
@@ -46,7 +46,9 @@ def _lib():
         h = hashlib.sha1(open(_SRC, "rb").read()).hexdigest()[:10]
         so = os.path.join(_HERE, "csrc", "libcellsim_%s.so" % h)
         if not os.path.exists(so):
-            subprocess.check_call(["gcc", "-O3", "-march=native", "-shared", "-fPIC", "-o", so, _SRC, "-lm"])
+            tmp = "%s.%d.tmp" % (so, os.getpid())
+            subprocess.check_call(["gcc", "-O3", "-march=native", "-shared", "-fPIC", "-o", tmp, _SRC, "-lm"])
+            os.replace(tmp, so)
         _LIB = ctypes.CDLL(so)
         _LIB.cellsim_run.argtypes = [ctypes.POINTER(Cfg), ctypes.POINTER(Out)]
     return _LIB
@@ -86,7 +88,14 @@ class Cfg(ctypes.Structure):
                 ("ul_hi", ctypes.c_double), ("bar_retry_s", ctypes.c_double), ("coll_hi", ctypes.c_double),
                 ("coll_lo", ctypes.c_double), ("bar_restrict", ctypes.c_int),
                 ("scale", ctypes.c_double), ("seed", ctypes.c_uint64), ("trace", ctypes.c_int),
-                ("fp", ctypes.c_int), ("fp_cdf", DP), ("probe_q", ctypes.c_double), ("lam_probe", DP)]
+                ("fp", ctypes.c_int), ("fp_cdf", DP), ("probe_q", ctypes.c_double), ("lam_probe", DP),
+                # v2.2
+                ("ra_off", ctypes.c_double * NL), ("pre_dur", ctypes.c_double * NL), ("pd_T", ctypes.c_double * NL),
+                ("msg3_k0", ctypes.c_double), ("lvl_grant", ctypes.c_int),
+                ("g_n", ctypes.c_int * NL), ("g_ttb", ctypes.c_double * (NL * NG)), ("g_req", ctypes.c_double * (NL * NG)),
+                ("g_units", ctypes.c_int * (NL * NG)),
+                ("bar_obs", ctypes.c_int), ("bi_rule", ctypes.c_int), ("cr_on_success", ctypes.c_int),
+                ("msg3_dmax", ctypes.c_double), ("rar_defer", ctypes.c_int)]
 
 
 class Out(ctypes.Structure):
@@ -99,14 +108,18 @@ class Out(ctypes.Structure):
                                                "n_fin")] + \
                [("bar_mean", ctypes.c_double * NL), ("t_ctrl", ctypes.c_double)] + \
                [(n, ctypes.c_double) for n in ("unfinished", "viol_fifo", "viol_win", "coll_exp", "coll_obs")] + \
-               [(n, DP) for n in ("tr_arr", "tr_dl", "tr_late", "tr_ok", "tr_bar", "tr_w")] + [("lat_hist", DP)]
+               [(n, DP) for n in ("tr_arr", "tr_dl", "tr_late", "tr_ok", "tr_bar", "tr_w")] + [("lat_hist", DP)] + \
+               [(n, ctypes.c_double) for n in ("n_cr_exp", "n_stale_fin", "n_stale_grant", "n_stale_pre", "n_dup_ul",
+                                               "n_notx", "n_ul_full", "viol_cr", "viol_open")] + \
+               [("ev_log", DP), ("ev_cap", ctypes.c_double), ("n_ev", ctypes.c_double), ("n_rar_defer", ctypes.c_double)]
 
-LH_N = 400
+LH_N = 2400
+LH_PER_DECADE = 400.0
 
 
 def lat_edges():
-    """Upper edges (s) of the latency histogram bins of both chronological simulators."""
-    return [0.01] + [10 ** ((b) / 50.0 - 2.0) for b in range(1, LH_N)]
+    """Upper edges (s) of the latency histogram bins of both chronological simulators (v2.2: 400 per decade)."""
+    return [0.01] + [10 ** ((b) / LH_PER_DECADE - 2.0) for b in range(1, LH_N)]
 
 
 def lat_summary(hist, scale_):
@@ -118,13 +131,16 @@ def lat_summary(hist, scale_):
         c += x
         cdf.append(c * scale_)
     def pct(q):
+        """Quantile with log-linear interpolation inside its bin (bin width 0.58 %)."""
         if not tot:
             return None
         c = 0.0
         for i, x in enumerate(hist):
+            if x > 0 and c + x >= q * tot:
+                lo = e[i - 1] if i > 0 else e[0] / 10 ** (1 / LH_PER_DECADE)
+                f = (q * tot - c) / x
+                return lo * (e[i] / lo) ** f
             c += x
-            if c >= q * tot:
-                return e[i]
         return e[-1]
     return dict(edges=e, cdf=cdf, p50=pct(0.5), p95=pct(0.95))
 
@@ -306,7 +322,8 @@ def footprint_cdf(case, n=20000, seed=97):
 def run(stack, scen, scale, seed=None, stack_over=None, scen_over=None, g_over=None, cache_dir=None,
         n_per_bin=1600, barring="ac", bar_T=5.12, bar_hi=0.9, bar_lo=0.6, late_hi=0.05, ul_hi=0.9,
         bar_retry_s=16.0, coll_hi=0.6, coll_lo=0.45, bar_restrict=True, warm_s=3600.0, trace=False, lib_seed=None,
-        probe_q=None):
+        probe_q=None, v22=True, bar_obs=True, lvl_grant=True, bi_rule=True, cr_on_success=True, ev_log=0,
+        align=True, ra_offset=True, rar_defer=True, msg3_dmax=None):
     """One chronological run at `scale` x the scenario's density. barring: 'none' or 'ac'."""
     so = dict(scen_over or {}, load_scale=1.0)
     go = dict(g_over or {})
@@ -381,6 +398,36 @@ def run(stack, scen, scale, seed=None, stack_over=None, scen_over=None, g_over=N
     cfg.bar_step, cfg.bar_T, cfg.bar_hi, cfg.bar_lo = g.get("ac_step", 0.1), bar_T, bar_hi, bar_lo
     cfg.late_hi, cfg.ul_hi, cfg.bar_retry_s, cfg.bar_restrict = late_hi, ul_hi, bar_retry_s, int(bar_restrict)
     cfg.coll_hi, cfg.coll_lo = coll_hi, coll_lo
+    if v22:                                              # v2.2 access timing (review of v19)
+        for l in range(L):
+            reps = rach["ce"][l]["reps"]
+            if tech == "NBIOT":
+                cfg.ra_off[l] = (0.041 if reps >= 64 else 0.004) if ra_offset else 0.0   # TS 36.321 5.1.4 (NB-IoT)
+                cfg.pre_dur[l] = reps * rach["preamble_s"] + ((reps - 1) // 64) * 0.040   # TS 36.211 10.1.6.1 gap
+                cfg.pd_T[l] = case.ra_rmax[l] * g["npdcch_g_ra"] * 1e-3 if align else 0.0   # NPDCCH search-space period
+            else:
+                cfg.ra_off[l] = 0.003                                        # BL/CE: 3 subframes
+                cfg.pre_dur[l] = reps * rach["preamble_s"]
+                cfg.pd_T[l] = 0.0
+        cfg.msg3_k0 = 0.012 if tech == "NBIOT" else 0.006                   # k0 = 12 (IDelay 0); LTE n+6
+        cfg.msg3_dmax = 0.052 if tech == "NBIOT" else 0.001                 # k0 up to 64 subframes; LTE-M UL delay bit
+        if msg3_dmax is not None:
+            cfg.msg3_dmax = msg3_dmax
+        cfg.rar_defer = int(bool(rar_defer))
+        cfg.cr_on_success, cfg.bi_rule = int(cr_on_success), int(bi_rule)
+        cfg.bar_obs = int(bar_obs)
+        if bar_obs:                                      # same offered load: share of responded preambles with >1 member
+            cfg.coll_hi, cfg.coll_lo = obs_threshold(coll_hi), obs_threshold(coll_lo)
+        if lvl_grant:
+            cfg.lvl_grant = 1
+            G_ = level_grants(case, recs)
+            for l in range(L):
+                cfg.g_n[l] = len(G_[l]["cands"])
+                for i, cd in enumerate(G_[l]["cands"]):
+                    cfg.g_ttb[l * NG + i], cfg.g_req[l * NG + i], cfg.g_units[l * NG + i] = cd["ttb"], cd["req"], cd["units"]
+    else:
+        for l in range(L):
+            cfg.pre_dur[l] = rach["ce"][l]["reps"] * rach["preamble_s"]
     cfg.scale, cfg.seed, cfg.trace = scale, g["seed"], int(trace)
     if case.ant.kind != "multibeam":                    # broad footprint: background devices over the footprint
         cfg.fp, cfg.fp_cdf, cfg.probe_q, cfg.lam_probe = 1, K(footprint_cdf(case)), site_share(case, probe_q), K(T["lamp"])
@@ -390,6 +437,8 @@ def run(stack, scen, scale, seed=None, stack_over=None, scen_over=None, g_over=N
         for nme in ("tr_arr", "tr_dl", "tr_late", "tr_ok", "tr_bar", "tr_w"):
             a = (ctypes.c_double * T["n"])(); tr[nme] = a; setattr(out, nme, ctypes.cast(a, DP))
     lh = (ctypes.c_double * LH_N)(); out.lat_hist = ctypes.cast(lh, DP)
+    if ev_log:
+        evb = (ctypes.c_double * (8 * ev_log))(); out.ev_log, out.ev_cap = ctypes.cast(evb, DP), float(ev_log)
     _lib().cellsim_run(ctypes.byref(cfg), ctypes.byref(out))
     W = out.W or 1.0
     f_ok = T["f_ok"]
@@ -418,9 +467,80 @@ def run(stack, scen, scale, seed=None, stack_over=None, scen_over=None, g_over=N
                final_tx=out.n_fin, unfinished=out.unfinished, fifo_violations=out.viol_fifo,
                window_violations=out.viol_win, preamble_collided_expected=out.coll_exp,
                preamble_collided_observed=out.coll_obs, sim_s=cfg.t1 - cfg.t0,
+               cr_expiries=out.n_cr_exp, stale_finals=out.n_stale_fin, stale_grants=out.n_stale_grant,
+               stale_contenders=out.n_stale_pre, duplicate_ul=out.n_dup_ul, untransmitted_grants=out.n_notx,
+               cr_violations=out.viol_cr, window_open_violations=out.viol_open, msg3_not_granted=out.n_ul_full, responses_deferred=out.n_rar_defer, model_v22=bool(v22),
                lat_hist=[f_ok * x / W for x in lh])
     ls = lat_summary(list(lh), 1.0)
     res.update(latency_p50_s=ls["p50"], latency_p95_s=ls["p95"])
     if trace:
         res["trace"] = {k: list(a) for k, a in tr.items()}
+    if ev_log:
+        res["ev_log"] = [list(evb[8 * i:8 * i + 8]) for i in range(int(out.n_ev))]
+        res["grant"] = level_grants(case, recs) if v22 and lvl_grant else None
     return res
+
+
+EDT_TBS = [328, 408, 504, 584, 680, 808, 936, 1000]     # edt-TBS-r15 values of the maximum Msg3 TBS
+
+
+def obs_threshold(c):
+    """Share of responded preambles with more than one member at the Poisson offered load at which a share c of
+    preamble transmissions collide (the information-rich controller's threshold)."""
+    g = -math.log(1.0 - c)
+    return (1.0 - math.exp(-g) - g * math.exp(-g)) / (1.0 - math.exp(-g))
+
+
+def level_grants(case, recs, q=0.05):
+    """v2.2: the Msg3 grant of each coverage level is fixed before the device is known (EDT). The message is padded
+    to the smallest configured EDT TBS that carries it. The level's design point is the q-quantile long-term C/N0 of
+    the devices whose initial level is l, less the link-adaptation margin. The candidates are, for every NB-IoT
+    allocation (1 x 3.75 kHz, 1, 3, 6 and 12 x 15 kHz), the Rel-13 NPUSCH table entry with the shortest airtime that
+    closes the design point; at response time the base station picks the candidate that ends first given the uplink
+    pool (the subcarrier indication of the response grant). LTE-M: 1, 2, 3 and 6 resource blocks at the link-adapted
+    rate of the design point, limited by the allocation."""
+    g, tech = case.g, case.tech
+    L = len(case.rach["ce"])
+    tbs = next((t for t in EDT_TBS if t >= case.bits), None)
+    if tbs is None:
+        raise ValueError("message above the largest EDT TBS")
+    out = []
+    pool = sorted(r["cn0"] for r in recs if r["acq"] and r["ulok"])
+    for l in range(L):
+        c = sorted(r["cn0"] for r in recs if r["acq"] and r["ulok"] and r["l0"] == l) or pool
+        cq = c[min(len(c) - 1, int(q * len(c)))]
+        design = cq - g["la_margin_db"]
+        cands = []
+        if tech == "NBIOT":
+            beta = NB.CALIBRATION[g["nbiot_calibration"]]
+            for a in NB.ALLOC:
+                best = None
+                for itbs, row in enumerate(NB.TBS_REL13):
+                    if a[4] and itbs > 10:
+                        continue
+                    for ni, t_ in enumerate(row):
+                        if t_ is None or t_ < tbs:
+                            continue
+                        for nrep in NB.NREP:
+                            cn0 = NB.required_snr_db(a, itbs, ni, nrep, t_, beta) + 10 * math.log10(a[1])
+                            if cn0 > design:
+                                continue
+                            ttb = NB.NRU[ni] * a[2] * nrep
+                            if best is None or ttb < best["ttb"] - 1e-12:
+                                best = dict(alloc=a[0], itbs=itbs, nru=NB.NRU[ni], nrep=nrep, tbs_used=t_, ttb=ttb,
+                                            req=cn0, units=max(1, int(round(a[1] / 3750.0))))
+                            break                   # more repetitions only lengthen the airtime
+                if best:
+                    cands.append(best)
+            if not cands:                           # the design point closes nothing: the most robust entry
+                f0 = NB.frontier(tbs, calibration=g["nbiot_calibration"], objective="resource")[0]
+                cands.append(dict(alloc=f0["alloc"], itbs=f0["itbs"], nru=f0["nru"], nrep=f0["nrep"], ttb=f0["tb_airtime_s"],
+                                  req=f0["cn0_req_dbhz"], units=max(1, int(round(f0["b_hz"] / 3750.0)))))
+        else:
+            cp = P.CELLULAR[tech]
+            r = P.cellular_rate_bps(tech, design) or cp["floor_bps"]
+            for n in (1, 2, 3, 6):
+                rn = min(r, n * 180000.0 * cp["eta_bps_hz"])
+                cands.append(dict(prb=n, rate_bps=rn, ttb=tbs / rn, req=cp["ebn0_db"] + 10 * math.log10(rn), units=n))
+        out.append(dict(tbs=tbs, cn0_q=cq, cands=cands))
+    return out

@@ -22,7 +22,7 @@ def code(s, hidden=False):
 
 
 cells = [md("""
-# Operator 3GPP IoT-NTN vs IoT-only LoRaWAN NTN: LEO simulator (ntnsim v2.1.0, the version used in the paper)
+# Operator 3GPP IoT-NTN vs IoT-only LoRaWAN NTN: LEO simulator (ntnsim v2.2.0, the version used in the paper)
 
 **Two parts.** A Monte Carlo model of geometry, links, coverage, interference and energy, and two chronological cell simulators in C (`ntnsim/csrc`, compiled on first use with gcc) that follow every message of a day through random access, the downlink, the LoRaWAN receiver and the acknowledgement transmitter. Every load-dependent result of the paper (delivery, latency, energy, capacity, sensitivities) comes from the chronological simulators; the Monte Carlo model supplies their links and the link-level results.
 
@@ -131,207 +131,92 @@ for s in report.ALL:
                      latency_p50_s=r["latency_p50_s"], energy_J=r["energy_per_msg_j"]))
 pd.DataFrame(rows).round(3)
 """),
-    md("## 4. Full batch run\nRuns every comparison dimension for every stack and scenario (n_mc = 3000). Service capacity in the reference scenario uses 10 independent replications of the whole estimation (mean and Student-t 95 % interval, on-time re-estimated at that load, monotonicity check); other scenarios use 3 replications (min-max only). The technology x policy matrix uses 10 replications with seed-paired ratios, and the chronological reference scheduler is compared with the engine queue. A full recomputation takes about 3.5 hours of processor time and about 3 GB of memory, with checkpoints in out/ckpt so an interrupted run resumes. By default (`use_frozen = True`) the notebook loads the frozen paper results produced by this exact code; set it to False to recompute. Set `quick=True` for a smoke run of about 4 minutes (capacity in the reference scenario only, one seed, n_mc = 800; the sensitivity, policy-matrix and downlink extras are skipped)."),
+    md("## 4. Frozen paper results\nEvery load-dependent number of the paper comes from `frozen/results_v22.json`, built by `scripts/build_results_v22.py` from the chronological runs of release 2.2.0 (`frozen/chrono_runs_v22/`); the build fails if any load-dependent entry lacks the v2.2 source. The link-level entries (`link_level`) come from the Monte Carlo model of release 1.9.1, which does not depend on load. Recomputing every chronological run takes about 14 h of processor time (`scripts/chrono_v22_runs.py`, `scripts/chrono_v21_runs.py`); the cells of section 3 run single days of each stack."),
     code("""
-quick = False #@param {type:"boolean"}
-use_frozen = True #@param {type:"boolean"}
-import time, os, json, shutil
-t0 = time.time()
-if use_frozen and os.path.exists("frozen/results_v2.json"):
-    # paper version: load the frozen batch results produced by exactly this code (run_v15.py);
-    # set use_frozen = False to recompute everything (about 2 hours, about 3 GB memory)
-    os.makedirs("out", exist_ok=True)
-    shutil.copy("frozen/results_v2.json", "out/results.json")       # v2.1.0: chronological entries merged
-    R = json.load(open("out/results.json"))
-    report._csv(R, "out")
-    print("loaded frozen results:", R["meta"].get("merged"))
-else:
-    report.CKPT_DIR = "out/ckpt"
-    R = report.run_all(out_dir="out", cache_dir="out/cache", n_mc=800 if quick else 3000, quick=quick,
-                       log=lambda *a: None)
-if os.path.exists("results_v1/results.json"):
-    report.compare_with_v1(R, "results_v1/results.json", "out", "change_vs_v1.csv")
-if os.path.exists("results_v1_2/results.json"):
-    report.compare_with_v1(R, "results_v1_2/results.json", "out", "change_vs_v1_2.csv")
-if os.path.exists("results_v1_3/results.json"):
-    report.compare_with_v1(R, "results_v1_3/results.json", "out", "change_vs_v1_3.csv")
-if os.path.exists("results_v1_4/results.json"):
-    report.compare_with_v1(R, "results_v1_4/results.json", "out", "change_vs_v1_4.csv")
-from ntnsim import figures
-made = figures.make_all("out/results.json", "out/figs")
-print(f"batch finished in {time.time()-t0:.0f} s; {len(made)} figures written to out/figs")
+import os, json, urllib.request
+os.makedirs("out", exist_ok=True)
+SRC = "frozen/results_v22.json"
+if not os.path.exists(SRC):      # outside the repository: fetch the frozen file of the paper version
+    url = "https://raw.githubusercontent.com/ayelnashar/NTN-IOT/main/frozen/results_v22.json"
+    urllib.request.urlretrieve(url, "out/results_v22.json"); SRC = "out/results_v22.json"
+R = json.load(open(SRC))
+print("model version", R["meta"]["model_version"], "| built by", R["meta"]["built_by"], "| commit", R["meta"].get("commit"))
 """),
     md("""## 5. Results
 All numbers below are simulated outputs of the model and its stated assumptions, for a device site at Abu Dhabi. They are not measurements."""),
     md("### 5.1 Delivered within deadline, latency and battery: all stacks x all scenarios"),
     code("""
-import json, pandas as pd
-R = json.load(open("out/results.json"))
+import pandas as pd
 SM = R["scenario_matrix"]
 scens = list(SM)
-def mat(key, fmt=None):
-    df = pd.DataFrame({sc: {s: SM[sc][s][key] for s in SM[sc]} for sc in scens})
-    return df
-print("Uplink reception within deadline (fraction)"); display(mat("pdr_deadline").round(3))
-print("95 % interval of the on-time fraction (Student-t over the three seeds of the chronological simulation)")
-display(pd.DataFrame({sc: {s: ("[%.3f, %.3f]" % tuple(SM[sc][s]["pdr_deadline_ci95"])) if SM[sc][s].get("pdr_deadline_ci95") and None not in SM[sc][s]["pdr_deadline_ci95"] else "" for s in SM[sc]} for sc in scens}))
-print("Uplink reception at any time (fraction)"); display(mat("pdr").round(3))
-print("Median latency (s)"); display(mat("latency_p50_s").round(0))
-print("95th percentile latency (s)"); display(mat("latency_p95_s").round(0))
+def mat(key):
+    return pd.DataFrame({sc: {s: SM[sc][s].get(key) for s in SM[sc]} for sc in scens})
+print("Uplink delivery within deadline"); display(mat("pdr_deadline").round(3))
+print("Confirmed delivery within deadline"); display(mat("pdr_confirmed_deadline").round(3))
+print("3GPP stacks without access barring"); display(mat("pdr_deadline_no_barring").dropna(how="all").round(3))
+print("Median latency (s)"); display(mat("latency_p50_s").round(1))
+print("95th percentile latency (s)"); display(mat("latency_p95_s").round(1))
 print("Energy per message (J)"); display(mat("energy_per_msg_j").round(3))
-print("Battery life, 5.2 Ah, capped at 15-year calendar life (years)"); display(mat("battery_years").round(1))
-print("Battery limited by"); display(mat("battery_limited_by"))
-print("Devices competing in one cell at 45 deg"); display(mat("devices_in_cell_at_45").round(1))
+print("Battery life, 5.2 Ah, capped at 15 years"); display(mat("battery_years").round(1))
 """),
-    md("### 5.2 Loss causes per case (fraction of messages)"),
+    md("### 5.2 Loss causes (fraction of messages, cause of the last failure)"),
     code("""
 rows = []
 for sc in scens:
     for s, r in SM[sc].items():
-        rows.append(dict(scenario=sc, stack=s, **{k: round(v, 3) for k, v in r["causes"].items()}))
+        rows.append(dict(scenario=sc, stack=s, **{k: round(v, 4) for k, v in r["causes"].items()}))
 pd.DataFrame(rows)
 """),
-    md("### 5.3 Link budgets (median, LOS, utility wells) at 10, 30, 60 and 90 degrees"),
+    md("### 5.3 Link budgets (Monte Carlo, load independent), median LOS, utility wells"),
     code("""
-LB = {s: {int(k): v for k, v in d.items()} for s, d in R["link_budget"].items()}
+LB = {s: {int(k): v for k, v in d.items()} for s, d in R["link_level"]["link_budget"].items()}
 for el in (10, 30, 60, 90):
     names = [r[0] + " [" + r[2] + "]" for r in LB["OP-LB-NBIOT"][el]["rows"]]
     df = pd.DataFrame({s: [r[1] for r in LB[s][el]["rows"]] for s in LB}, index=names)
-    df.loc["MAPL [dB]"] = [LB[s][el]["mapl_db"] for s in LB]
-    df.loc["MCL [dB]"] = [LB[s][el]["mcl_db"] for s in LB]
     print(f"Elevation {el} deg"); display(df.round(2))
 """),
-    md("### 5.4 Coverage: cell radius, service radius and time coverage (all scenarios)"),
+    md("### 5.4 Capacity (devices per km2)\nService capacity: crossing of 90 % on-time delivery, mean of the replications with Student-t 95 % interval; censored replications are reported as bounds. Contention index: crossing of 10 % collision and blocking among the messages that did not fail for another reason (descriptive)."),
     code("""
 rows = []
-for sc in scens:
-    for s in SM[sc]:
-        cr, tc = R["cell_radius"][sc][s], R["time_coverage"][sc][s]
-        rows.append(dict(scenario=sc, stack=s, cell_radius_km=cr.get("cell_radius_km"),
-                         service_radius_km=cr.get("service_radius_km"), min_link_elev_deg=cr.get("el_min_link_deg"),
-                         satellite_in_view=tc["geometric_coverage"], link_closes_90pct=tc["link_coverage"],
-                         mean_gap_s=tc["mean_gap_s"], max_gap_s=tc["max_gap_s"]))
-pd.DataFrame(rows).round(3)
+for s, c in R["capacity"]["utility_wells"].items():
+    for kind, e in c.items():
+        if e:
+            rows.append(dict(stack=s, metric=kind, devices_per_km2=e.get("devices_per_km2"), ci95=e.get("devices_per_km2_ci95"),
+                             replications=e.get("replications"), censored=e.get("censored"),
+                             upper_bound=e.get("upper_bound"), lower_bound=e.get("lower_bound")))
+display(pd.DataFrame(rows))
+print("Array controls and other scenarios")
+display(pd.DataFrame({k: {"devices_per_km2": v.get("devices_per_km2"), "ci95": v.get("devices_per_km2_ci95"),
+                          "replications": v.get("replications")} for k, v in R["capacity_array_controls"].items()}).T)
+print("Seed-paired ratios"); display(pd.DataFrame(R["capacity_ratios"]).T)
 """),
-    md("### 5.5 Capacity (reference scenario: mean of 10 replications with 95 % CI; others: mean of 3 with min-max)\n**Service capacity**: largest devices per cell with >= 90 % uplink reception within deadline, counting every failure; 0 = infeasible. **Contention capacity**: largest devices per cell with collision + blocking <= 10 % among link-feasible messages (conditional)."),
+    md("### 5.5 Goodput versus load (small-satellite curves are projections of the site's delivery)"),
     code("""
-rows = []
-for sc, d in R["capacity"].items():
-    for s, c in d.items():
-        sv, ct = c["service"], c.get("contention", {})
-        rows.append(dict(scenario=sc, stack=s, cell_area_km2=sv.get("cell_area_km2"),
-                         service_per_km2=sv.get("devices_per_km2"), service_seed_min=sv.get("devices_per_km2_min"),
-                         service_seed_max=sv.get("devices_per_km2_max"), service_ci95=sv.get("devices_per_km2_ci95"),
-                         on_time_at_capacity=sv.get("on_time_at_capacity"),
-                         monotone=(sv.get("monotonicity_check") or {}).get("monotone"), service_note=sv.get("note"),
-                         contention_per_km2=ct.get("devices_per_km2"), contention_note=ct.get("note")))
-pd.DataFrame(rows)
+rows = [dict(stack=s, **{k: g.get(k) for k in ("devices_per_cell", "pdr", "goodput_bps")}) for s, lst in R["goodput"].items() for g in lst]
+pd.DataFrame(rows).pivot_table(index="devices_per_cell", columns="stack", values="pdr").round(3)
 """),
-    md("### 5.6 Throughput: per-device information rate versus elevation (bit/s, 0 = link does not close)"),
-    code("""
-T = R["throughput_vs_elevation"]
-pd.DataFrame({s: {r["el"]: r["rate_bps"] for r in rows} for s, rows in T.items()}).round(0)
-"""),
-    md("### 5.7 Goodput versus load (utility wells)"),
-    code("""
-rows = []
-for s, lst in R["goodput"].items():
-    for g in lst:
-        rows.append(dict(stack=s, devices_per_cell=g["devices_per_cell"], pdr=g["pdr"],
-                         goodput_bps=g["goodput_bps"], contention_loss=g.get("contention_loss")))
-gp = pd.DataFrame(rows)
-display(gp.pivot_table(index="devices_per_cell", columns="stack", values="pdr").round(3))
-"""),
-    md("### 5.8 Interference"),
+    md("### 5.6 Interference, sensitivities, downlink cases, retransmissions, policy and orbital phase"),
     code("""
 I = R["interference"]
-print("ISM noise rise (dB) by satellite antenna vs active ISM transmitters per km2")
-display(pd.DataFrame({sat: {r["density_km2"]: r["noise_rise_db"] for r in rows} for sat, rows in R["ism_by_satellite"].items()}).round(2))
-print("Co-channel terrestrial UE noise rise (dB) vs active UEs per km2")
-display(pd.DataFrame({s: {r["density_km2"]: r["noise_rise_db"] for r in rows} for s, rows in I["tn_cochannel"].items()}).round(2))
-print("Delivery ratio vs ISM activity level (utility wells)")
-display(pd.DataFrame(I["ism_pdr"]).round(3))
-print("Operator NB-IoT delivery: dedicated carrier vs co-channel with terrestrial network")
-display(pd.DataFrame(I["tn_coexistence_pdr"]).round(3))
-"""),
-    md("### 5.9 Sensitivity (utility wells, one assumption changed at a time)"),
-    code("""
+print("Delivery vs ISM activity (utility wells)"); display(pd.DataFrame(I["ism_pdr"]).round(3))
+print("Operator NB-IoT: dedicated vs co-channel carrier"); display(pd.DataFrame(I["tn_coexistence_pdr"]).round(3))
 for s, rows in R["sensitivity"].items():
-    print(s); display(pd.DataFrame(rows).round(3))
+    print("Sensitivity", s); display(pd.DataFrame(rows)[["case", "pdr_deadline", "energy_per_msg_j"]].round(3))
+for s, rows in R["dl_sensitivity"].items():
+    print("Downlink case", s); display(pd.DataFrame(rows)[["case", "pdr_deadline", "pdr_confirmed_deadline"]].round(3))
+print("LoRaWAN retransmissions"); display(pd.DataFrame(R["lora_retransmission"]).T)
+print("Transmit policy"); display(pd.json_normalize(R["policy_matrix"]))
+print("Release 2.2 sensitivities (controller, NPDCCH period, release 2.1 timing)")
+display(pd.DataFrame({k: {"service": (v["service"] or {}).get("devices_per_km2"), "confirmed": (v["confirmed"] or {}).get("devices_per_km2")}
+                      for k, v in R["v22_sensitivity"].items()}).T)
+print("Orbital phase (overlapping windows: a sensitivity)"); display(pd.DataFrame({k: v for k, v in R["orbital_phase"].items() if isinstance(v, dict)}).round(3))
 """),
-    md("### 5.10 Figures"),
-]
-caps = [("fig01_path_loss", "Path loss versus elevation per band and altitude."),
-        ("fig02_link_margin", "Uplink margin versus elevation (LOS median)."),
-        ("fig03_coverage_probability", "Probability the link closes versus elevation."),
-        ("fig04_cell_radius", "Cell radius and satellite service radius."),
-        ("fig05_time_coverage", "Fraction of the day a satellite is in view and the link closes."),
-        ("fig06_interference", "Noise rise from ISM devices and from co-channel terrestrial UEs."),
-        ("fig07_throughput", "Per-device information rate versus elevation."),
-        ("fig08_goodput", "Delivered goodput per cell versus load."),
-        ("fig09_capacity", "Service capacity (mean of 10 replications, 95 % CI) and contention capacity."),
-        ("fig10_pdr_matrix", "Delivered within deadline, stack x scenario."),
-        ("fig11_battery_matrix", "Battery life, stack x scenario."),
-        ("fig12_latency_cdf", "Latency distribution."),
-        ("fig13_control_air_interface", "Same satellite, band and power: air interface only."),
-        ("fig14_sensitivity", "Sensitivity of delivery to assumptions."),
-        ("fig15_spectral_efficiency", "Delivered on-time messages per second per allocated MHz at service capacity."),
-        ("fig16_policy_matrix", "Service capacity of the controls under both transmit policies (10 replications, 95 % CI).")]
-for name, cap in caps:
-    cells.append(md(f"**{name}.** {cap}"))
-    cells.append(code(f'from IPython.display import Image\nImage("out/figs/{name}.png", width=900)'))
-cells += [
-    md("### 5.11 Spectral efficiency and equal-infrastructure controls"),
+    md("### 5.7 Paper figures"),
     code("""
-rows = []
-for s in SM["utility_wells"]:
-    r = SM["utility_wells"][s]; sv = R["capacity"]["utility_wells"][s]["service"]
-    a = r.get("alloc_hz")
-    rows.append(dict(stack=s, alloc_kHz=(a or 0) / 1e3, on_time=r["pdr_deadline"],
-                     service_capacity_per_cell=sv.get("devices_per_cell"),
-                     on_time_at_capacity=sv.get("on_time_at_capacity"),
-                     on_time_msgs_per_s_per_MHz_at_capacity=(sv.get("devices_per_cell") or 0) * (sv.get("on_time_at_capacity") or 0) / 3600 / (a / 1e6) if a else None))
-pd.DataFrame(rows).round(4)
-"""),
-    md("### 5.12 Technology x transmit policy (controls) and orbital phase"),
-    code("""
-display(pd.DataFrame(R["policy_matrix"]).round(4))
-print("Seed-paired capacity ratios (NB-IoT / LR-FHSS) under matched transmit policy")
-display(pd.DataFrame(R["policy_ratios"]))
-print("On-time fraction by arrival window (orbital phase; overlapping windows, a sensitivity), utility wells")
-display(pd.DataFrame(R["orbital_phase"]).round(3))
-"""),
-    md("### 5.13 Exploratory chronological scheduler comparison (operator NB-IoT)\nNot a validation of the engine queue: the reference runs deadline-aware FIFO or smallest-cost priority without the engine's admission, and counts scheduling completions only (PHY failures excluded). Reported as a policy comparison; matched validation is an open item. The LR-FHSS approximation check near the 200-packet switch follows."),
-    code("""
-rows = []
-for x in R["reference_scheduler"]:
-    rows.append(dict(scenario=x["scenario"], load_scale=round(x["load_scale"], 1), admission=x["admission"],
-                     calibration=x["calibration"], reference_policy=x["reference_policy"], requests=x["requests"],
-                     ref_served=x["reference"]["served_fraction"],
-                     ref_served_device_weighted=x["reference"]["served_fraction_device_weighted"],
-                     engine_served=x["engine"]["served_fraction"], ref_mean_wait_s=x["reference"]["mean_wait_s"],
-                     engine_mean_wait_s=x["engine"]["mean_wait_s"], ref_utilisation=x["reference"]["utilisation"],
-                     engine_rho_max=x["engine"]["rho_max"]))
-display(pd.DataFrame(rows).round(4))
-print("LR-FHSS element-level approximation vs enumeration near the 200-packet switch")
-pd.DataFrame(R["lrfhss_branch_boundary"]).round(4)
-"""),
-    md("### 5.13b Monte Carlo convergence of service capacity"),
-    code("""
-pd.DataFrame({s: {c["n_mc"]: c["devices_per_km2"] for c in rows} for s, rows in R["convergence"].items()}).round(3)
-"""),
-    md("### 5.14 Change against previous versions"),
-    code("""
-import os
-for f in ("out/change_vs_v1.csv", "out/change_vs_v1_2.csv", "out/change_vs_v1_3.csv", "out/change_vs_v1_4.csv"):
-    if os.path.exists(f):
-        print(f); display(pd.read_csv(f))
-    else:
-        print(f, "not available in this runtime (previous results ship in the package)")
-"""),
-    md("### 5.15 Parameter provenance"),
-    code("""
-pd.DataFrame(list(R["meta"]["param_sources"].items()), columns=["parameter", "source or status"])
+import glob
+from IPython.display import Image, display as _d
+for f in sorted(glob.glob("frozen/paper_figs/p_*.png")):
+    print(f); _d(Image(f, width=700))
 """),
     code("""
 #@title Download results (JSON, CSV, figures)

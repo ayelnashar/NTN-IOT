@@ -4,3 +4,4 @@ out/
 .ipynb_checkpoints/
 NTN_IoT_Operator_vs_LoRaWAN_Simulator_unexecuted.ipynb
 ntnsim/csrc/*.so
+frozen/chrono_runs_v22/split/
